@@ -11,6 +11,41 @@ export interface NavItem {
   group: string;
   icon: SvgIconComponent;
   badge?: number;
+  /** Shown indented right after this item (a sub-item, e.g. Graphs → Circos plot). */
+  parent?: string;
+  /** Caption shown once above the first child of a sub-group (expanded nav only). */
+  subgroup?: string;
+}
+
+export interface NavRowModel {
+  item: NavItem;
+  /** Position in `items` (the ⌘1…9 shortcut is index + 1). */
+  index: number;
+  child: boolean;
+  /** Sub-group caption to show above this row. */
+  caption?: string;
+}
+
+/** Groups in order of first appearance; within a group each top-level item is
+ *  followed by its children (items whose `parent` is that item's id). */
+export function navGroups(items: NavItem[]): { group: string; rows: NavRowModel[] }[] {
+  const ids = new Set(items.map((i) => i.id));
+  const isChild = (i: NavItem) => !!i.parent && ids.has(i.parent) && i.parent !== i.id;
+  const groups = [...new Set(items.filter((i) => !isChild(i)).map((i) => i.group))];
+  return groups.map((group) => {
+    const rows: NavRowModel[] = [];
+    items.forEach((it, index) => {
+      if (it.group !== group || isChild(it)) return;
+      rows.push({ item: it, index, child: false });
+      let lastSub: string | undefined;
+      items.forEach((k, ki) => {
+        if (k.parent !== it.id || k.id === it.id) return;
+        rows.push({ item: k, index: ki, child: true, ...(k.subgroup && k.subgroup !== lastSub ? { caption: k.subgroup } : {}) });
+        lastSub = k.subgroup;
+      });
+    });
+    return { group, rows };
+  });
 }
 
 export interface NavStatus {
@@ -29,10 +64,14 @@ const MOD = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) 
 /** One clickable row: icon (+ label when expanded). Collapsed rows explain
  *  themselves with a tooltip instead. */
 function NavRow({
-  icon: Icon, label, hint, active, collapsed, badge, onClick,
+  icon: Icon, label, hint, active, collapsed, badge, onClick, child, tipPrefix,
 }: {
   icon: SvgIconComponent; label: string; hint?: string; active?: boolean;
   collapsed: boolean; badge?: number; onClick: () => void;
+  /** A sub-item: indented, smaller icon. */
+  child?: boolean;
+  /** Collapsed tooltip prefix, e.g. "Special graphs". */
+  tipPrefix?: string;
 }) {
   const row = (
     <ButtonBase
@@ -42,8 +81,9 @@ function NavRow({
       sx={{
         position: "relative",
         width: "100%",
-        height: 34,
+        height: child ? 30 : 34,
         px: collapsed ? 0 : 1.25,
+        pl: collapsed ? 0 : child ? 3.25 : 1.25,
         gap: 1.25,
         justifyContent: collapsed ? "center" : "flex-start",
         borderRadius: 1.5,
@@ -64,16 +104,17 @@ function NavRow({
         invisible={!badge}
         sx={{ "& .MuiBadge-badge": { fontSize: 9, height: 15, minWidth: 15, px: 0.4 } }}
       >
-        <Icon sx={{ fontSize: 19, color: active ? "primary.main" : "inherit" }} />
+        <Icon sx={{ fontSize: child ? 16 : 19, color: active ? "primary.main" : "inherit" }} />
       </Badge>
       {!collapsed && (
-        <Typography variant="body2" noWrap sx={{ fontWeight: active ? 600 : 400, flexGrow: 1, textAlign: "left" }}>
+        <Typography variant="body2" noWrap sx={{ fontWeight: active ? 600 : 400, flexGrow: 1, textAlign: "left", fontSize: child ? 13 : undefined }}>
           {label}
         </Typography>
       )}
     </ButtonBase>
   );
-  const tip = collapsed ? (hint ? `${label}  ·  ${hint}` : label) : hint;
+  const name = tipPrefix ? `${tipPrefix} · ${label}` : label;
+  const tip = collapsed ? (hint ? `${name}  ·  ${hint}` : name) : hint;
   return tip ? (
     <Tooltip title={tip} placement="right" enterDelay={collapsed ? 150 : 800}>{row}</Tooltip>
   ) : row;
@@ -105,7 +146,7 @@ export function NavSidebar({
   statuses: NavStatus[];
   onAbout: () => void;
 }) {
-  const groups = [...new Set(items.map((i) => i.group))];
+  const groups = navGroups(items);
   return (
     <Box
       component="nav"
@@ -128,7 +169,7 @@ export function NavSidebar({
       </Box>
 
       <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", px: 1, pb: 1 }}>
-        {groups.map((g, gi) => (
+        {groups.map(({ group: g, rows }, gi) => (
           <Box key={g} sx={{ mt: gi ? 1.25 : 0.25 }}>
             {collapsed ? (
               gi > 0 && <Divider sx={{ mx: 1, mb: 1.25 }} />
@@ -139,11 +180,20 @@ export function NavSidebar({
               </Typography>
             )}
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-              {items.filter((i) => i.group === g).map((i) => {
-                const n = items.indexOf(i) + 1;
+              {rows.map(({ item: i, index, child, caption }) => {
+                const n = index + 1;
                 return (
-                  <NavRow key={i.id} icon={i.icon} label={i.label} badge={i.badge} collapsed={collapsed}
-                    active={i.id === active} hint={n <= 9 ? `${MOD}${n}` : undefined} onClick={() => onSelect(i.id)} />
+                  <Box key={i.id}>
+                    {caption && !collapsed && (
+                      <Typography variant="caption" color="text.disabled" noWrap
+                        sx={{ display: "block", pl: 3.25, fontSize: 10.5, lineHeight: 1.8 }}>
+                        {caption}
+                      </Typography>
+                    )}
+                    <NavRow icon={i.icon} label={i.label} badge={i.badge} collapsed={collapsed} child={child}
+                      tipPrefix={child ? i.subgroup : undefined}
+                      active={i.id === active} hint={n <= 9 ? `${MOD}${n}` : undefined} onClick={() => onSelect(i.id)} />
+                  </Box>
                 );
               })}
             </Box>

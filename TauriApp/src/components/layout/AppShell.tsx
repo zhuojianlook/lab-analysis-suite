@@ -9,6 +9,7 @@ import GrainIcon from "@mui/icons-material/Grain";
 import GridOnIcon from "@mui/icons-material/GridOn";
 import BarChartIcon from "@mui/icons-material/BarChart";
 import CollectionsIcon from "@mui/icons-material/Collections";
+import DonutLargeIcon from "@mui/icons-material/DonutLarge";
 import type { SvgIconComponent } from "@mui/icons-material";
 import { probeEngine, getSidecarError } from "../../api/client";
 import { engineStatusLine, nextPollDelayMs, wasRestarted } from "../../api/engineHealth";
@@ -27,18 +28,24 @@ import { MicrobiomeView } from "../microbiome/MicrobiomeView";
 import { PlatemapView } from "../platemap/PlatemapView";
 import { GraphView } from "../graph/GraphView";
 import { FiguresView } from "../figures/FiguresView";
+import { CircosView } from "../circos/CircosView";
 import { useFileSession } from "../graph/file/session";
 import { NavSidebar, type NavStatus } from "./NavSidebar";
 
-interface Tool {
+export interface Tool {
   id: string;
   label: string;
   group: string;
   icon: SvgIconComponent;
   render: () => ReactNode;
+  /** Shown indented under this tool in the nav (e.g. Graphs → Special graphs → Circos plot). */
+  parent?: string;
+  /** Caption above the first child of a sub-group. */
+  subgroup?: string;
 }
 
-const TOOLS: Tool[] = [
+/** Order matters: ⌘1…9 follow this array (Graphs = 7, Plate Mapper = 8, Figures = 9), so new tools go at the end. */
+export const TOOLS: Tool[] = [
   { id: "qpcr", label: "qPCR", group: "Assays", icon: BiotechIcon, render: () => <RPackageGate tab="qpcr"><QpcrView /></RPackageGate> },
   { id: "xcelligence", label: "xCELLigence", group: "Assays", icon: TimelineIcon, render: () => <RPackageGate tab="xcelligence"><XcelligenceView /></RPackageGate> },
   { id: "rnaseq", label: "Bulk RNA-seq", group: "Sequencing", icon: ScatterPlotIcon, render: () => <RPackageGate tab="rnaseq"><RnaseqView /></RPackageGate> },
@@ -48,6 +55,10 @@ const TOOLS: Tool[] = [
   { id: "graph", label: "Graphs", group: "Tools", icon: BarChartIcon, render: () => <RPackageGate tab="graph"><GraphView /></RPackageGate> },
   { id: "platemap", label: "Plate Mapper", group: "Tools", icon: GridOnIcon, render: () => <PlatemapView /> },
   { id: "figures", label: "Figures", group: "Tools", icon: CollectionsIcon, render: () => <FiguresView /> },
+  {
+    id: "circos", label: "Circos plot", group: "Tools", parent: "graph", subgroup: "Special graphs", icon: DonutLargeIcon,
+    render: () => <RPackageGate tab="circos"><CircosView /></RPackageGate>,
+  },
 ];
 
 const PREF_TOOL = "las.activeTool";

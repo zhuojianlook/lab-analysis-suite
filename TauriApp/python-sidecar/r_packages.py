@@ -25,7 +25,7 @@ import r_bridge
 
 router = APIRouter()
 
-# tab -> required packages. "common" is merged into every tab.
+# tab -> required packages. "common" is merged into every tab except the OPTIONAL_TABS.
 MANIFESTS: Dict[str, Dict[str, List[str]]] = {
     "common":      {"cran": ["ggplot2", "dplyr", "tidyr", "scales", "ggrepel", "svglite", "RColorBrewer", "ggprism"], "bioc": []},
     "qpcr":        {"cran": ["ggsignif", "rstatix"], "bioc": []},
@@ -35,16 +35,34 @@ MANIFESTS: Dict[str, Dict[str, List[str]]] = {
     "spatial":     {"cran": ["Seurat", "Rfast2", "hdf5r"], "bioc": []},
     "microbiome":  {"cran": ["vegan", "ape", "tidyr"], "bioc": ["phyloseq", "dada2", "ANCOMBC"]},
     "graph":       {"cran": [], "bioc": []},
+    # The Circos plot tool needs circlize only (bundled example, own tables, archived MSigDB releases).
+    "circos":      {"cran": ["circlize"], "bioc": []},
+    # Installed on demand when the user picks MSigDB's current release (spec §6). msigdbrdata (MSigDB
+    # data for msigdbr 26.x) is not on CRAN: it comes from its author's r-universe. Not msigdbdf.
+    "circos-msigdbr": {"cran": ["msigdbr"], "bioc": [], "universe": ["msigdbrdata"]},
 }
+
+# Optional add-ons of a tool: needed() / check / install cover exactly their own packages, without "common".
+OPTIONAL_TABS = {"circos-msigdbr"}
+
+# Packages that are not on CRAN / Bioconductor -> the repository they come from.
+# Only these URLs are ever passed to R (LAS_EXTRA_REPOS).
+UNIVERSE_REPOS: Dict[str, str] = {"msigdbrdata": "https://igordot.r-universe.dev"}
 
 
 def needed(tab: str) -> Dict[str, List[str]]:
-    common = MANIFESTS["common"]
+    common = {"cran": [], "bioc": []} if tab in OPTIONAL_TABS else MANIFESTS["common"]
     t = MANIFESTS.get(tab, {"cran": [], "bioc": []})
     return {
         "cran": sorted(set(common["cran"] + t.get("cran", []))),
         "bioc": sorted(set(common["bioc"] + t.get("bioc", []))),
+        "universe": sorted(set(common.get("universe", []) + t.get("universe", [])) & set(UNIVERSE_REPOS)),
     }
+
+
+def extra_repos_env(universe: List[str]) -> str:
+    """LAS_EXTRA_REPOS value ("name=url;..."), only for known universe packages."""
+    return ";".join(f"{p}={UNIVERSE_REPOS[p]}" for p in sorted(set(universe)) if p in UNIVERSE_REPOS)
 
 
 # ── check-packages ──────────────────────────────────────────────────────────
@@ -58,7 +76,7 @@ def list_manifest(tab: str):
 def check_packages(tab: Optional[str] = None, names: Optional[str] = None):
     if tab:
         m = needed(tab)
-        pkg_names = m["cran"] + m["bioc"]
+        pkg_names = m["cran"] + m["bioc"] + m["universe"]
     else:
         pkg_names = [n.strip() for n in (names or "").split(",") if n.strip()]
     rscript, is_bundled = r_bridge._resolve_rscript()
@@ -119,6 +137,15 @@ if (grepl("linux", R.version$os)) {
 }
 options(repos = c(P3M = p3m, CRAN = "https://cloud.r-project.org"))
 
+# Extra repositories (r-universe) for packages that are not on CRAN; added
+# AFTER P3M/CRAN so CRAN packages still come from P3M binaries.
+extra <- character(0)
+for (kv in strsplit(Sys.getenv("LAS_EXTRA_REPOS"), ";", fixed = TRUE)[[1]]) {
+  kv <- strsplit(kv, "=", fixed = TRUE)[[1]]
+  if (length(kv) == 2 && nzchar(kv[1]) && grepl("^https://", kv[2])) extra[kv[1]] <- kv[2]
+}
+if (length(extra)) options(repos = c(getOption("repos"), stats::setNames(unique(extra), paste0("extra", seq_along(unique(extra))))))
+
 cat("LAS_STAGE: bootstrapping pak\n"); flush.console()
 if (!requireNamespace("pak", quietly=TRUE)) {
   tryCatch(
@@ -141,7 +168,9 @@ for (i in seq_along(pkgs)) {
       pak::pkg_install(p, ask=FALSE, upgrade=FALSE)
     } else {
       # Fallback: BiocManager for bioc::, else install.packages(type=binary)
-      if (startsWith(p, "bioc::")) {
+      if (p %in% names(extra)) {
+        install.packages(p, repos = c(unname(extra[p]), getOption("repos")))
+      } else if (startsWith(p, "bioc::")) {
         if (!requireNamespace("BiocManager", quietly=TRUE)) install.packages("BiocManager")
         BiocManager::install(sub("^bioc::", "", p), update=FALSE, ask=FALSE)
       } else {
@@ -157,7 +186,7 @@ cat(sprintf("LAS_STAGE: done (%d/%d ok)\n", ok, n)); flush.console()
 '''
 
 
-def _run_install(job_id: str, pkgs: List[str]):
+def _run_install(job_id: str, pkgs: List[str], extra_repos: str = ""):
     rscript, is_bundled = r_bridge._resolve_rscript()
     if not rscript:
         with _jobs_lock:
@@ -169,6 +198,10 @@ def _run_install(job_id: str, pkgs: List[str]):
     with open(pkgfile, "w", encoding="utf-8") as f:
         f.write("\n".join(pkgs) + "\n")
     env["LAS_PKGFILE"] = pkgfile
+    if extra_repos:
+        env["LAS_EXTRA_REPOS"] = extra_repos
+    else:
+        env.pop("LAS_EXTRA_REPOS", None)
     scriptpath = os.path.join(tmpdir, "install.R")
     with open(scriptpath, "w", encoding="utf-8") as f:
         f.write(_install_script(pkgfile))
@@ -221,23 +254,26 @@ class InstallRequest(BaseModel):
     tab: Optional[str] = None
     cran: List[str] = []
     bioc: List[str] = []
+    universe: List[str] = []
 
 
 @router.post("/api/analysis/install-packages")
 def install_packages(body: InstallRequest):
     if body.tab:
         m = needed(body.tab)
-        cran, bioc = m["cran"], m["bioc"]
+        cran, bioc, universe = m["cran"], m["bioc"], m["universe"]
     else:
         cran, bioc = body.cran, body.bioc
-    # pak understands "bioc::Name" for Bioconductor packages.
-    pkgs = list(cran) + [f"bioc::{b}" for b in bioc]
+        universe = [u for u in body.universe if u in UNIVERSE_REPOS]
+    # pak understands "bioc::Name" for Bioconductor packages; universe
+    # packages go last (after the CRAN packages that depend on them).
+    pkgs = list(cran) + [f"bioc::{b}" for b in bioc] + list(universe)
     if not pkgs:
         return {"job_id": None, "error": "No packages requested."}
     job_id = uuid.uuid4().hex[:12]
     with _jobs_lock:
         _jobs[job_id] = {"status": "queued", "stage": "queued", "progress": 0.0, "tail_log": "", "error": None}
-    threading.Thread(target=_run_install, args=(job_id, pkgs), daemon=True).start()
+    threading.Thread(target=_run_install, args=(job_id, pkgs, extra_repos_env(universe)), daemon=True).start()
     return {"job_id": job_id, "n_packages": len(pkgs)}
 
 

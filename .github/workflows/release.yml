@@ -68,6 +68,8 @@ jobs:
             --hidden-import=r_settings --hidden-import=r_packages --hidden-import=rjobs \
             --hidden-import=platemap --hidden-import=qpcr --hidden-import=qpcr_library \
             --hidden-import=graph --hidden-import=graph_stats --hidden-import=graph_plot --hidden-import=graph_library \
+            --hidden-import=circos --hidden-import=circos_import --hidden-import=circos_genesets \
+            --hidden-import=circos_layout --hidden-import=circos_plot \
             --hidden-import=xcelligence --hidden-import=rnaseq \
             --hidden-import=scrna --hidden-import=spatial --hidden-import=microbiome \
             --collect-all pandas --collect-all numpy --collect-all scipy \

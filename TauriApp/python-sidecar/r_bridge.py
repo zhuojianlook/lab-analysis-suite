@@ -321,7 +321,7 @@ def run_r(body: RunRRequest):
         exports_out = []
         for exp_path in sorted(glob_mod.glob(os.path.join(export_dir, "*"))):
             ext = os.path.splitext(exp_path)[1].lower().lstrip(".")
-            fmt = "tiff" if ext in ("tiff", "tif") else "png"
+            fmt = {"tif": "tiff", "tiff": "tiff", "pdf": "pdf", "svg": "svg"}.get(ext, "png")
             with open(exp_path, "rb") as ef:
                 exports_out.append({
                     "name": os.path.splitext(os.path.basename(exp_path))[0],

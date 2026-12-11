@@ -16,6 +16,7 @@ hiddenimports = [
     'config', 'r_bridge', 'r_settings', 'r_packages', 'rjobs',
     'platemap', 'qpcr', 'qpcr_library', 'xcelligence', 'rnaseq', 'scrna', 'spatial', 'microbiome',
     'graph', 'graph_stats', 'graph_plot', 'graph_library',
+    'circos', 'circos_import', 'circos_genesets', 'circos_layout', 'circos_plot',
 ]
 
 for pkg in ('pandas', 'numpy', 'scipy', 'statsmodels', 'openpyxl', 'xlsxwriter'):

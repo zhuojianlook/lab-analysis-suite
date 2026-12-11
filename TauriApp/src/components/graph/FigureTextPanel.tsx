@@ -68,7 +68,7 @@ function useSoftware(): Software {
 }
 
 // ── clipboard ────────────────────────────────────────────────────────────────
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -96,7 +96,7 @@ const srOnly = {
   position: "absolute", width: "1px", height: "1px", p: 0, m: "-1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0,
 } as const;
 
-function CopyButton({ text, label = "Copy", what, disabled }: { text: string; label?: string; what: string; disabled?: boolean }) {
+export function CopyButton({ text, label = "Copy", what, disabled }: { text: string; label?: string; what: string; disabled?: boolean }) {
   const [state, setState] = useState<"idle" | "ok" | "fail">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -122,7 +122,7 @@ function CopyButton({ text, label = "Copy", what, disabled }: { text: string; la
   );
 }
 
-function TextBlock({ heading, text, what, disabled, warnOver }: {
+export function TextBlock({ heading, text, what, disabled, warnOver }: {
   heading: string; text: string; what: string; disabled?: boolean;
   /** Word count above which a gentle warning is shown (legend only). */
   warnOver?: number;
