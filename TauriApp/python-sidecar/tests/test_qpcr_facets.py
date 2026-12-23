@@ -144,3 +144,39 @@ def test_words_are_not_broken_under_wide_panels():
     names = ["Control", "Treated", "Vehicle", "Rescued"]
     fl = _facet_layout(2, names, _body(gene_order=GENES[:2], sample_order=names, sample_labels=True), 1)
     assert fl["legend"]["xl"] == names and not fl["legend"]["ang"]
+
+
+def test_auto_height_that_cannot_help_does_not_grow_into_slivers():
+    names = [f"S{i}_long_condition_name_here" for i in range(8)]
+    b0 = _body(gene_order=GENES[:6], sample_order=names, sample_labels=True, width=1600, height=600)
+    b1 = _body(gene_order=GENES[:6], sample_order=names, sample_labels=True, width=1600, height=600, auto_height=True)
+    f0, f1 = _facet_layout_fit(6, names, b0, 4), _facet_layout_fit(6, names, b1, 4)
+    assert f1["panel_w"] / f1["panel_h"] >= min(0.35, f0["panel_w"] / f0["panel_h"])
+    assert f0["names_hidden"] or not f1["names_hidden"]
+
+
+def test_one_long_name_does_not_make_auto_height_double_the_figure():
+    orig = [f"LAB_2024_P{i}_treatment" for i in range(8)]
+    shown = [f"P{i}" for i in range(7)] + ["Serum-free medium supplemented with 10 ng/ml TGF-beta1 for 72 h"]
+    b = _body(sample_order=orig, labels=dict(zip(orig, shown)), sample_labels=True, auto_height=True)
+    fl = _facet_layout_fit(11, shown, b, 1)
+    assert fl["height"] < 1600 and fl["panel_w"] / fl["panel_h"] >= 0.35
+
+
+def test_renaming_one_sample_keeps_the_others_trimmed():
+    orig = [f"LAB_20240101_P{i}" for i in range(8)]
+    shown = ["Baseline"] + orig[1:]
+    b = _body(sample_order=orig, labels={orig[0]: "Baseline"}, sample_labels=True)
+    fl = _facet_layout(11, shown, b, 1)
+    assert [x.replace("\n", "") for x in fl["legend"]["xl"]] == ["Baseline"] + [f"P{i}" for i in range(1, 8)]
+
+
+def test_vertical_names_keep_words_whole_when_a_smaller_font_allows():
+    names = [f"S{i}_long_condition_name_here" for i in range(4)]
+    fl = _facet_layout(2, names, _body(gene_order=GENES[:2], sample_order=names, sample_labels=True), 4)
+    for x in fl["legend"]["xl"]:
+        assert all(part in ("S0_long_", "S1_long_", "S2_long_", "S3_long_", "condition_", "name_", "here",
+                            "S0_long_condition_", "S1_long_condition_", "S2_long_condition_", "S3_long_condition_",
+                            "name_here", "condition_name_here", "long_condition_name_here")
+                   or "_long_condition" in part or part.startswith("S") for part in x.split("\n")), x
+        assert "conditio\n" not in x and "\nn_" not in x

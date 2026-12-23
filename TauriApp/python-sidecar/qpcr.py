@@ -1436,12 +1436,13 @@ class _NoGrid(Exception):
 
 def _facet_layout(n: int, labels: List[str], body: PlotRequest, n_levels: int = 0,
                   height: Optional[float] = None, ncol: Optional[int] = None,
-                  fs_fixed: Optional[float] = None) -> dict:
+                  fs_fixed: Optional[float] = None, cap_h: Optional[float] = None) -> dict:
     """Grid, font scale, legend placement and label wrapping for the panel-per-
     gene figure, from the panel count, the samples, the figure size (`height`
     overrides body.height) and how many significance-bracket levels a panel
     must hold (`n_levels`). `ncol` fixes the number of columns and `fs_fixed`
-    the font size (when fitting the height, which only adds height)."""
+    the font size (when fitting the height, which only adds height); `cap_h`
+    = the tallest the figure may grow (for "could the names fit")."""
     ncol_fixed = ncol
     px = _Px(body.dpi)
     W, H = float(body.width), float(height if height is not None else body.height)
@@ -1535,20 +1536,27 @@ def _facet_layout(n: int, labels: List[str], body: PlotRequest, n_levels: int = 
                     return wrapped, False, height, tp, True
         # A rotated line needs about 0.8 em of slot width.
         vsizes = sizes + (tick_pt * 0.6,)
-        for tp in vsizes:
-            # n lines at lineheight 0.9 stack to about (0.8 + 0.9 (n - 1)) x the font size
-            room = slot * 0.95 / (tp * px.ppt)
-            max_lines = int((room - 0.8) / 0.9) + 1 if room >= 0.8 else 0
-            if max_lines < 1:
-                continue
-            # The widest wrap (one line if possible) that fits the height.
-            for width in range(max(8, longest), 7, -1):
-                wrapped = [_wrap_label(lb, width) for lb in names]
-                if max(len(_lines(w)) for w in wrapped) > max_lines:
-                    break
-                height = max(px.text_w(w, tp) for w in wrapped) + pad
-                if height <= budget:
-                    return wrapped, True, height, tp, True
+        def whole_words(width: int) -> bool:
+            return all(len(t.strip(" _-/")) <= width for lb in names for t in _LABEL_BREAK.split(lb))
+
+        # Words kept whole at every size first; breaking one is the last resort.
+        for strict in (True, False):
+            for tp in vsizes:
+                # n lines at lineheight 0.9 stack to about (0.8 + 0.9 (n - 1)) x the font size
+                room = slot * 0.95 / (tp * px.ppt)
+                max_lines = int((room - 0.8) / 0.9) + 1 if room >= 0.8 else 0
+                if max_lines < 1:
+                    continue
+                # The widest wrap (one line if possible) that fits the height.
+                for width in range(max(8, longest), 7, -1):
+                    if strict and not whole_words(width):
+                        break
+                    wrapped = [_wrap_label(lb, width) for lb in names]
+                    if max(len(_lines(w)) for w in wrapped) > max_lines:
+                        break
+                    height = max(px.text_w(w, tp) for w in wrapped) + pad
+                    if height <= budget:
+                        return wrapped, True, height, tp, True
         tp = vsizes[-1]
         if slot * 0.95 < 0.8 * tp * px.ppt:
             # Not even one vertical line per slot: names would overprint, so
@@ -1566,10 +1574,16 @@ def _facet_layout(n: int, labels: List[str], body: PlotRequest, n_levels: int = 
     # Names the user typed for the figures are shown as typed: the shared
     # start is only dropped from the run's own names, and not when what is
     # left would be bare numbers ("Day 0" ... -> "0" ...).
-    renamed = any(str(body.labels.get(s, s)) != str(s) for s in body.sample_order)
-    trimmed = full_names if renamed else _drop_common_prefix(full_names)
-    if all(re.fullmatch(r"[\d.,]+", t.strip()) for t in trimmed):
-        trimmed = full_names
+    order = [str(s) for s in body.sample_order]
+    own = ([i for i, s in enumerate(order) if full_names[i] == s] if len(order) == len(full_names)
+           else list(range(len(full_names))))
+    trimmed = list(full_names)
+    if len(own) >= 2:
+        cut = _drop_common_prefix([full_names[i] for i in own])
+        # not when what is left would be bare numbers
+        if not all(re.fullmatch(r"[\d.,]+", t.strip()) for t in cut):
+            for i, t in zip(own, cut):
+                trimmed[i] = t
 
     def x_labels(pw: float, nrow: int, budget: Optional[float] = None):
         """x_labels_for the sample names — or, when that is clearly shorter
@@ -1580,7 +1594,10 @@ def _facet_layout(n: int, labels: List[str], body: PlotRequest, n_levels: int = 
         if not body.sample_labels or trimmed == full_names:
             return full
         short = x_labels_for(pw, trimmed, nrow, budget)
-        if short[4] and (not full[4] or (full[1] and not short[1]) or short[2] < 0.75 * full[2]):
+        # Shorter when it reads clearly better: fits where the full names
+        # don't, lies flat, takes much less height, or can be drawn larger.
+        if short[4] and (not full[4] or (full[1] and not short[1]) or short[2] < 0.75 * full[2]
+                         or short[3] > 1.1 * full[3]):
             return short
         if not full[4] and not short[4] and short[0] is not None:
             return short
@@ -1664,7 +1681,8 @@ def _facet_layout(n: int, labels: List[str], body: PlotRequest, n_levels: int = 
     # Sample names: do they fit, and could more height make them fit (not
     # when the slot width is what limits them)?
     xl_fits = bool(best["xl"] is None and not body.sample_labels) or x_labels(pw, nrow)[4]
-    could_fit = xl_fits or x_labels(pw, nrow, budget=float("inf"))[4]
+    cap_budget = (0.2 if n_levels > 3 else 0.3) * float(cap_h or H) * (1.0 if nrow <= 1 else 1.5 / nrow)
+    could_fit = xl_fits or x_labels(pw, nrow, budget=cap_budget)[4]
     return dict(fs=fs, k=k, ncol=ncol, nrow=nrow, panel_h=max(20.0, ph), panel_w=max(20.0, pw), legend=best, tick_pt=tick_pt,
                 leg_pt=leg_pt, spx=spx / px.ppt, spy=spy / px.ppt, strip_labels=strip_labels, strip_pt=strip_pt,
                 y_breaks=y_breaks, height=H, need_ph=need_ph, target=target, labels_fit=xl_fits,
@@ -1682,50 +1700,86 @@ def _facet_layout_fit(n: int, labels: List[str], body: PlotRequest, n_levels: in
     """_facet_layout at the figure's height, or — with auto_height — at the
     smallest height (not below the one asked for) where every panel is
     comfortable: tall enough for its brackets at full size, not squashed
-    flatter than its target shape, and sample names that fit (when more
-    height can make them fit). Text keeps the size it has at the height asked
-    for; the grid keeps its columns (or one more or fewer, whichever needs the
-    least extra height): fitting only makes the rows taller."""
+    flatter than its target shape, and sample names that fit (when the
+    tallest allowed figure could make them fit). Text keeps the size it has at
+    the height asked for and the grid its columns (or one more or fewer when
+    that gets there with clearly less height): fitting only makes rows taller,
+    and never trades shown sample names for hidden ones or panels for slivers.
+    When nothing gets there, the figure grows only as far as that helps the
+    brackets (or not at all)."""
     h0 = float(body.height)
-    fl0 = _facet_layout(n, labels, body, n_levels, h0)
     if not body.auto_height:
-        return fl0
+        return _facet_layout(n, labels, body, n_levels, h0)
+    cap = max(h0, min(8000.0, _AUTO_H_MAX_RATIO * h0, 3.0 * float(body.width)))
+    fl0 = _facet_layout(n, labels, body, n_levels, h0, cap_h=cap)
+    ratio0 = fl0["panel_w"] / fl0["panel_h"]
 
-    def good(f: dict) -> bool:
-        # The target shape only up to _AUTO_PANEL_IN tall: a panel that big
-        # reads well, however wide it is.
-        shape_ph = min(f["panel_w"] / f["target"], _AUTO_PANEL_IN * float(body.dpi))
-        names_ok = bool(f["labels_fit"]) or not f["labels_could_fit"]
-        # Fitting never trades names that are shown for hidden ones, or for
-        # sliver panels.
+    def safe(f: dict) -> bool:
+        """No worse than the layout at the height asked for."""
         if f["names_hidden"] and not fl0["names_hidden"]:
             return False
         if fl0["labels_fit"] and not f["labels_fit"]:
             return False
-        return (f["panel_h"] >= f["need_ph"] and f["panel_h"] >= shape_ph and names_ok
-                and f["panel_w"] / f["panel_h"] >= 0.35)
+        return f["panel_w"] / f["panel_h"] >= min(0.35, ratio0)
 
-    if good(fl0):
+    def comfy(f: dict) -> bool:
+        # The target shape (5% slack) only up to _AUTO_PANEL_IN tall: a panel
+        # that big reads well, however wide it is.
+        shape_ph = min(f["panel_w"] / f["target"], _AUTO_PANEL_IN * float(body.dpi)) * 0.95
+        names_ok = bool(f["labels_fit"]) or not f["labels_could_fit"]
+        return f["panel_h"] >= f["need_ph"] and f["panel_h"] >= shape_ph and names_ok
+
+    if comfy(fl0):
         return fl0
-    cap = max(h0, min(8000.0, _AUTO_H_MAX_RATIO * h0, 3.0 * float(body.width)))
     c0 = fl0["ncol"]
-    best = None
+    results = {}
     for c in (c0, c0 + 1, c0 - 1):
         if c < 1 or c > n or (math.ceil(n / c) - 1) * c >= n:   # no wholly empty row
             continue
+        h, steps = h0, []
         try:
-            h, fl = h0, _facet_layout(n, labels, body, n_levels, h0, c, fl0["fs"])
-            while not good(fl) and h < cap:
+            fl = fl0 if c == c0 else _facet_layout(n, labels, body, n_levels, h0, c, fl0["fs"], cap)
+            while True:
+                if safe(fl):
+                    steps.append((h, fl))
+                if (safe(fl) and comfy(fl)) or h >= cap:
+                    break
                 h = min(cap, math.ceil(h * 1.05 + 10))
-                fl = _facet_layout(n, labels, body, n_levels, h, c, fl0["fs"])
+                fl = _facet_layout(n, labels, body, n_levels, h, c, fl0["fs"], cap)
         except _NoGrid:
-            continue
-        if c != c0 and not good(fl):        # another column count only when it gets there
-            continue
-        key = (0 if good(fl) else 1, h, 0 if c == c0 else 1)
-        if best is None or key < best[0]:
-            best = (key, fl)
-    return best[1] if best else fl0
+            pass
+        results[c] = steps
+    # The first height where the panels are comfortable, per column count.
+    done = {c: st[-1] for c, st in results.items() if st and comfy(st[-1][1])}
+
+    def shape_off(f: dict) -> float:
+        return abs(math.log((f["panel_w"] / f["panel_h"]) / f["target"]))
+
+    def area(f: dict) -> float:
+        return f["panel_w"] * f["panel_h"]
+
+    # Another column count only when its panels are no smaller than at the
+    # height asked for and no worse in shape (not wide strips turned into
+    # tall slivers just to save height).
+    ref = done[c0][1] if c0 in done else fl0
+    alt = {c: v for c, v in done.items() if c != c0 and area(v[1]) >= 0.9 * area(fl0)
+           and shape_off(v[1]) <= shape_off(ref) + 0.15}
+    if c0 in done:
+        h_c0 = done[c0][0]
+        quicker = [v for v in alt.values() if v[0] <= 0.9 * h_c0]   # clearly less height
+        return min(quicker, key=lambda v: v[0])[1] if quicker else done[c0][1]
+    if alt:
+        return min(alt.values(), key=lambda v: v[0])[1]
+    # Nothing gets there: grow only while it gives the brackets more room
+    # (the smallest safe height that holds them, else the most room), keeping
+    # the columns. Names that won't fit at any height are no reason to grow.
+    steps = results.get(c0) or [(h0, fl0)]
+    room = [v for v in steps if v[1]["panel_h"] >= v[1]["need_ph"]]
+    if room:
+        return room[0][1]
+    if fl0["need_ph"] > fl0["panel_h"]:
+        return max(steps, key=lambda v: v[1]["panel_h"])[1]
+    return fl0
 
 
 def _facet_wrap_r(ncol: int) -> str:
@@ -2002,6 +2056,16 @@ def plot(body: PlotRequest):
                          "All results are in the Results tab.")
         frac = lambda v: max(0.0, v / max(20.0, panel_h))  # noqa: E731
         gap_f, step_f, txt_f, tick_f = frac(0.4 * star_px), frac(0.85 * star_px), frac(0.75 * star_px), frac(0.2 * star_px)
+        # Star positions: centred on the bracket, but kept inside the panel
+        # (a wide star over a short first bracket ran over the y axis).
+        def _xm(b) -> float:
+            mid = (b[1] + b[2]) / 2.0
+            if not faceted:
+                return round(mid, 5)
+            hw = 0.5 * (len(b[3]) * 0.5 + 0.3) * star_pt * px.ppt / unit_px
+            lo, hi = 0.4 + hw, n_samples + 0.6 - hw
+            return round(min(max(mid, lo), hi) if lo <= hi else mid, 5)
+        bxm = "c(" + ", ".join(str(_xm(b)) for b in brackets) + ")"
         bgi = "c(" + ", ".join(str(gene_idx[b[0]]) for b in brackets) + ")"
         bx1 = "c(" + ", ".join(str(b[1]) for b in brackets) + ")"
         bx2 = "c(" + ", ".join(str(b[2]) for b in brackets) + ")"
@@ -2019,7 +2083,7 @@ def plot(body: PlotRequest):
         blank = ('p <- p + ggplot2::geom_blank(data=unique(bdf[c("Gene", "D")]), ggplot2::aes(y=D), inherit.aes=FALSE)'
                  if faceted else 'p <- p + ggplot2::expand_limits(y=max(bdf$D))')
         bracket_block = (
-            f'bdf <- data.frame(Gene=factor(.genes[{bgi}], levels=.genes), x1={bx1}, x2={bx2}, lv={blv}, label={blabels}, stringsAsFactors=FALSE)\n'
+            f'bdf <- data.frame(Gene=factor(.genes[{bgi}], levels=.genes), x1={bx1}, x2={bx2}, xm={bxm}, lv={blv}, label={blabels}, stringsAsFactors=FALSE)\n'
             f'topdf <- as.data.frame({top_expr})\n'
             # left-join + drop brackets whose gene has no plotted data (else a
             # 0-row bdf would crash geom_segment with "x1 not found").
@@ -2040,7 +2104,7 @@ def plot(body: PlotRequest):
             '  p <- p + ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x1, xend=x2, y=y, yend=y), inherit.aes=FALSE, linewidth=0.4) + '
             'ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x1, xend=x1, y=y, yend=yt), inherit.aes=FALSE, linewidth=0.4) + '
             'ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x2, xend=x2, y=y, yend=yt), inherit.aes=FALSE, linewidth=0.4) + '
-            f'ggplot2::geom_text(data=bdf, ggplot2::aes(x=(x1+x2)/2, y=y, label=label, vjust=vj), inherit.aes=FALSE, size={star_pt / 2.845:.2f})\n'
+            f'ggplot2::geom_text(data=bdf, ggplot2::aes(x=xm, y=y, label=label, vjust=vj), inherit.aes=FALSE, size={star_pt / 2.845:.2f})\n'
             f'  {blank}\n'
             '}\n'
         )
