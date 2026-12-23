@@ -28,7 +28,7 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
  *  works the same in every webview and never meets the file-drop zone), or
  *  use the handle from the keyboard: Alt+↑/↓ moves a gene; Space picks it up,
  *  the arrows move it, Space/Enter drops it and Escape puts it back. */
-export function GeneOrderList({ genes, refs, onChange, label = "Gene order", helpId = "qpcr-gene-order-help", tagOf }: {
+export function GeneOrderList({ genes, refs, onChange, label = "Gene order", helpId = "qpcr-gene-order-help", tagOf, display }: {
   genes: string[];
   refs?: ReadonlySet<string>;
   onChange: (next: string[]) => void;
@@ -38,7 +38,11 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
   helpId?: string;
   /** Short note after an item, e.g. "(control)"; defaults to "(ref)" for `refs`. */
   tagOf?: (item: string) => string | undefined;
+  /** Name to show for an item (e.g. a sample's name on the figures); the
+   *  original is shown beside it when they differ. */
+  display?: (item: string) => string;
 }) {
+  const shown = (g: string) => (display ? display(g) : g);
   const tag = tagOf ?? ((g: string) => (refs?.has(g) ? "(ref)" : undefined));
   const rows = useRef(new Map<string, HTMLElement>());
   const list = useRef<HTMLElement | null>(null);
@@ -110,9 +114,9 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
     if (commit && d.target !== d.from) {
       const next = moveItem(genesRef.current, d.from, d.target);
       onChange(next);
-      setSaid(moveAnnouncement(d.gene, d.target, next.length));
+      setSaid(moveAnnouncement(shown(d.gene), d.target, next.length));
     } else if (!commit) {
-      setSaid(`Move of ${d.gene} cancelled.`);
+      setSaid(`Move of ${shown(d.gene)} cancelled.`);
     }
   };
 
@@ -164,12 +168,12 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
     const from = genes.indexOf(gene);
     const to = Math.max(0, Math.min(genes.length - 1, from + step));
     if (from < 0 || to === from) {
-      setSaid(`${gene} is already ${step < 0 ? "first" : "last"}.`);
+      setSaid(`${shown(gene)} is already ${step < 0 ? "first" : "last"}.`);
       return;
     }
     refocus.current = gene;
     onChange(moveItem(genes, from, to));
-    setSaid(moveAnnouncement(gene, to, genes.length));
+    setSaid(moveAnnouncement(shown(gene), to, genes.length));
   };
 
   const onHandleKey = (e: KeyboardEvent<HTMLElement>, gene: string) => {
@@ -183,10 +187,10 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
       e.stopPropagation();
       if (grabbed?.gene === gene) {
         setGrabbed(null);
-        setSaid(`${gene} dropped at position ${genes.indexOf(gene) + 1} of ${genes.length}.`);
+        setSaid(`${shown(gene)} dropped at position ${genes.indexOf(gene) + 1} of ${genes.length}.`);
       } else {
         setGrabbed({ gene, original: genes });
-        setSaid(`${gene} picked up, position ${genes.indexOf(gene) + 1} of ${genes.length}. Arrow keys move it, Space drops it, Escape cancels.`);
+        setSaid(`${shown(gene)} picked up, position ${genes.indexOf(gene) + 1} of ${genes.length}. Arrow keys move it, Space drops it, Escape cancels.`);
       }
     } else if (k === "Escape" && grabbed?.gene === gene) {
       e.preventDefault();
@@ -194,7 +198,7 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
       refocus.current = gene;
       onChange(grabbed.original);
       setGrabbed(null);
-      setSaid(`Move of ${gene} cancelled.`);
+      setSaid(`Move of ${shown(gene)} cancelled.`);
     }
   };
 
@@ -250,7 +254,7 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
                 role="button"
                 tabIndex={0}
                 ref={(el: HTMLElement | null) => { if (el) handles.current.set(g, el); else handles.current.delete(g); }}
-                aria-label={`Move ${g}, position ${i + 1} of ${genes.length}`}
+                aria-label={`Move ${shown(g)}, position ${i + 1} of ${genes.length}`}
                 aria-pressed={isGrabbed}
                 aria-describedby={helpId}
                 onKeyDown={(e) => onHandleKey(e, g)}
@@ -262,7 +266,12 @@ export function GeneOrderList({ genes, refs, onChange, label = "Gene order", hel
               >
                 <DragIndicatorIcon sx={{ fontSize: 18 }} />
               </Box>
-              <Typography variant="body2" noWrap sx={{ flexGrow: 1, minWidth: 0 }}>{g}</Typography>
+              <Typography variant="body2" noWrap title={shown(g) !== g ? g : undefined} sx={{ flexGrow: 1, minWidth: 0 }}>
+                {shown(g)}
+                {shown(g) !== g && (
+                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>{g}</Typography>
+                )}
+              </Typography>
               {tag(g) && <Typography variant="caption" color="text.secondary">{tag(g)}</Typography>}
             </Box>
           );

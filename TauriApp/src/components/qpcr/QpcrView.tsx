@@ -67,6 +67,9 @@ import {
   applyShownOrder, orderGenes, panelKey, PREF_SAMPLE_ORDER, readGeneOrderStore, readOrderStore, refsFirst, savedOrderFor,
   withSavedOrder, writeGeneOrderStore, writeOrderStore,
 } from "./geneOrder";
+import {
+  displayName, duplicateNames, isRenamed, labelsFor, readSampleNames, withName, withoutNames, writeSampleNames, type SampleNames,
+} from "./sampleNames";
 
 const PALETTES: Record<string, string[]> = {
   Default: ["#5a7fa8", "#63a66a", "#c1666b", "#d4a05a", "#8a6fae", "#4aa3a3", "#b07aa1", "#9c9c4a"],
@@ -95,7 +98,7 @@ type Selection = { genes: string[]; refs: string[]; samples: string[]; key: stri
 type CanvasTab = "overview" | "cp" | "figure" | "results" | "qc";
 
 /** A figure response; `notes` = what the engine had to leave off the figure. */
-type PlotResult = RunRResponse & { notes?: string[] };
+type PlotResult = RunRResponse & { notes?: string[]; size?: { width: number; height: number } };
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -138,14 +141,19 @@ function QuickPicks({ onAll, onClear, allLabel }: { onAll: () => void; onClear: 
 }
 
 /** Autocomplete option with a right-aligned note (run coverage, Cp warning). */
-function OptionRow({ props, label, note, warn }: {
+function OptionRow({ props, label, note, warn, alias }: {
   props: HTMLAttributes<HTMLLIElement> & { key?: Key }; label: string; note: string; warn?: string;
+  /** The name it has on the figures, when the user gave it one. */
+  alias?: string;
 }) {
   const { key, ...rest } = props;
   return (
     <li key={key} {...rest}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "100%" }}>
-        <Box component="span" sx={{ flexGrow: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</Box>
+        <Box component="span" sx={{ flexGrow: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+          {label}
+          {alias && <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>“{alias}”</Typography>}
+        </Box>
         {warn && <Typography variant="caption" color="warning.main" noWrap>{warn}</Typography>}
         <Typography variant="caption" color="text.secondary" noWrap>{note}</Typography>
       </Box>
@@ -313,9 +321,14 @@ export function QpcrView() {
   const [ylabel, setYlabel] = useState("Fold change");
   const [fontSize, setFontSize] = useState(14);
   const [colors, setColors] = useState<Record<string, string>>({});
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  /** Names on the figures (display only; the data keep the original names). Remembered. */
+  const [sampleNames, setSampleNamesState] = useState<SampleNames>(readSampleNames);
+  const setSampleNames = (f: (prev: SampleNames) => SampleNames) =>
+    setSampleNamesState((prev) => { const next = f(prev); writeSampleNames(next); return next; });
   const [plotWidth, setPlotWidth] = useState(1200);
   const [plotHeight, setPlotHeight] = useState(800);
+  /** Panel per gene: let the figure grow taller (never shorter) when the panels need room. */
+  const [autoHeight, setAutoHeight] = useState(true);
   const [dpi, setDpi] = useState(150);
   const [exportFormat, setExportFormat] = useState<"png" | "tiff">("png");
   const [transparent, setTransparent] = useState(false);
@@ -338,6 +351,8 @@ export function QpcrView() {
   const cpSeq = useRef(0);
   /** Params key of the last requested fold-change render; null until the first one. */
   const figKey = useRef<string | null>(null);
+  /** Params key of the fold-change figure on screen (set when a render succeeds). */
+  const renderedKey = useRef<string | null>(null);
   /** Params key of the last requested Cp render. */
   const cpKeyRendered = useRef<string | null>(null);
 
@@ -405,13 +420,14 @@ export function QpcrView() {
   const bracketsMode = bracketsChoice ?? (manyPairs ? "control" : "all");
   const buildParams = (sel: Selection) => ({
     gene_order: plottedGenes(sel.genes, sel.refs),
-    sample_order: orderSamples(sel.samples), control: sel.samples[0], colors: pick(colors, sel.samples), labels: pick(labels, sel.samples),
+    sample_order: orderSamples(sel.samples), control: sel.samples[0], colors: pick(colors, sel.samples), labels: labelsFor(sampleNames, sel.samples),
     error_type: errorType, layout, plot_type: plotType, show_points: showPoints,
     point_size: pointSize, bar_width: barWidth, theme, significance_level: sigLevel,
     hide_ns: hideNs, title, xlabel, ylabel, font_size: fontSize, value_label: vl,
     width: plotWidth, height: plotHeight, dpi, export_format: exportFormat, transparent,
     // Only sent when they change the figure, so toggling them elsewhere doesn't re-render.
     ...(layout === "faceted" && sampleLabels ? { sample_labels: true } : {}),
+    ...(layout === "faceted" && autoHeight ? { auto_height: true } : {}),
     ...(bracketsMode === "control" ? { brackets: "control" } : {}),
   });
   const paramsKey = analyzedSel ? JSON.stringify(buildParams(analyzedSel)) : "";
@@ -423,7 +439,7 @@ export function QpcrView() {
   const leftOut: QpcrExcludedWell[] = analysis && analyzedSel?.boKey === boKey ? analysis.excluded_wells ?? [] : [];
   const cpParams = {
     run_ids: ds.runIds, gene_order: cpGenes, sample_order: cpSamples, reference_genes: refGenes, cp_limit: cpLimit, value_label: vl, title: rawValuesTitle(vl),
-    colors: pick(colors, cpSamples), labels: pick(labels, cpSamples), theme, point_size: pointSize,
+    colors: pick(colors, cpSamples), labels: labelsFor(sampleNames, cpSamples), theme, point_size: pointSize,
     font_size: fontSize, width: plotWidth, height: plotHeight, dpi, export_format: exportFormat, transparent,
     ...(leftOut.length ? { excluded_wells: leftOut.map(({ Run, Well, Gene, Sample, Cp }) => ({ Run, Well, Gene, Sample, Cp })) } : {}),
   };
@@ -593,9 +609,8 @@ export function QpcrView() {
     setTargetGenes((prev) => prev.filter((g) => geneSet.has(g) && !refs.includes(g)));
     setControl((prev) => (sampleSet.has(prev) ? prev : ""));
     setExperimental((prev) => prev.filter((s) => sampleSet.has(s)));
-    // Colours/labels are only ever added, so an existing figure keeps its look.
+    // Colours are only ever added, so an existing figure keeps its look.
     setColors((prev) => assignColors(prev, ds.samples, PALETTES.Default));
-    setLabels((prev) => ({ ...Object.fromEntries(ds.samples.map((s) => [s, s])), ...prev }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetKey]);
 
@@ -616,7 +631,10 @@ export function QpcrView() {
         anova_tukey_results: a.anova_tukey_results,
         ...params,
       });
-      if (seq === plotSeq.current) setPlot(res);
+      if (seq === plotSeq.current) {
+        setPlot(res);
+        renderedKey.current = res.success ? JSON.stringify(params) : null;
+      }
     } catch (e) {
       if (seq === plotSeq.current) setErr({ step: "figure", msg: errMsg(e) });
     } finally {
@@ -855,7 +873,8 @@ export function QpcrView() {
       warn={low ? `≥ ${vl} ${cpLimit} in ${low.length}` : undefined} />;
   };
   const sampleOption = (props: HTMLAttributes<HTMLLIElement> & { key?: Key }, s: string) =>
-    <OptionRow props={props} label={s} note={runsOf(ds.sampleRuns.get(s))} />;
+    <OptionRow props={props} label={s} note={runsOf(ds.sampleRuns.get(s))}
+      alias={displayName(sampleNames, s) !== s ? displayName(sampleNames, s) : undefined} />;
   const lowTargets = targetGenes.filter((g) => lowCp.has(g));
   // A reference that's absent — or only undetermined — in some ticked run.
   const refsMissing = refGenes.filter((g) => (ds.geneDetectedRuns.get(g) ?? 0) < ds.runs.length);
@@ -905,7 +924,12 @@ export function QpcrView() {
           {samples.map((s) => (
             <MenuItem key={s} value={s}>
               <Box sx={{ display: "flex", width: "100%", gap: 1 }}>
-                <Box component="span" sx={{ flexGrow: 1 }}>{s}</Box>
+                <Box component="span" sx={{ flexGrow: 1 }}>
+                  {s}
+                  {displayName(sampleNames, s) !== s && (
+                    <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.75 }}>“{displayName(sampleNames, s)}”</Typography>
+                  )}
+                </Box>
                 <Typography variant="caption" color="text.secondary">{runsOf(ds.sampleRuns.get(s))}</Typography>
               </Box>
             </MenuItem>
@@ -981,6 +1005,10 @@ export function QpcrView() {
   );
 
   const plotSamples = analyzedSel ? orderSamples(analyzedSel.samples) : cpSamples;
+  /** The fold-change figure's height as drawn (panel per gene may fit it) —
+   *  only while the figure on screen was made with the current settings. */
+  const figH = !plotting && plot?.success && renderedKey.current === paramsKey ? (plot as PlotResult).size?.height : undefined;
+  const dupNames = duplicateNames(sampleNames, plotSamples);
   const plotControl = analyzedSel?.samples[0] ?? control;
   const figureSection = (
     <RailSection step={3} title="Figure" done={!!plot?.success} disabled={!analysis}
@@ -1053,6 +1081,7 @@ export function QpcrView() {
           </Stack>
           <GeneOrderList genes={plotSamples} label="Sample order" helpId="qpcr-sample-order-help"
             tagOf={(s) => (s === plotControl ? "(control)" : undefined)}
+            display={(s) => displayName(sampleNames, s)}
             onChange={(next) => saveSampleOrder(applyShownOrder(savedSamples, next))} />
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
             Sets the order on both figures (fold change and {vl} values). The control stays the control wherever it sits.
@@ -1121,7 +1150,7 @@ export function QpcrView() {
       </Stack>
       <LabeledSlider label="Font size" value={fontSize} onChange={setFontSize} min={8} max={28} step={1} format={(v) => `${v} pt`} />
 
-      <RailHeading>Colours &amp; legend</RailHeading>
+      <RailHeading>Colours &amp; names</RailHeading>
       <Stack direction="row" spacing={0.75} sx={{ mb: 1 }}>
         {Object.keys(PALETTES).map((name) => (
           <Chip key={name} size="small" variant="outlined" label={name} onClick={() => applyPalette(name)} />
@@ -1133,19 +1162,48 @@ export function QpcrView() {
             <input type="color" value={colors[s] ?? "#888888"} aria-label={`Colour for ${s}`}
               onChange={(e) => setColors((c) => ({ ...c, [s]: e.target.value }))}
               style={{ width: 30, height: 30, padding: 0, border: "1px solid #48484a", borderRadius: 4, background: "none", cursor: "pointer", flexShrink: 0 }} />
-            <TextField size="small" fullWidth value={labels[s] ?? s} placeholder={s}
-              onChange={(e) => setLabels((l) => ({ ...l, [s]: e.target.value }))}
-              slotProps={{ htmlInput: { "aria-label": `Legend label for ${s}` } }} />
+            <TextField size="small" fullWidth value={sampleNames[s] ?? ""} placeholder={s}
+              onChange={(e) => { const v = e.target.value; setSampleNames((n) => withName(n, s, v)); }}
+              helperText={isRenamed(sampleNames, s) ? s : undefined}
+              slotProps={{ htmlInput: { "aria-label": `Name on the figures for ${s}`, spellCheck: false },
+                formHelperText: { sx: { mx: 0.5, mt: 0.25, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } } }} />
           </Stack>
         ))}
       </Stack>
+      <Stack direction="row" alignItems="flex-start" spacing={1} sx={{ mt: 0.75 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+          Type a name for the figures (legend and sample names). Display only: the data are still matched, and combined across runs, by the original names. Empty = the original name.
+        </Typography>
+        {plotSamples.some((s) => isRenamed(sampleNames, s)) && (
+          <Tooltip title="Back to the original names for these samples">
+            <Button size="small" color="inherit" onClick={() => setSampleNames((n) => withoutNames(n, plotSamples))}
+              sx={{ minWidth: 0, px: 0.75, color: "text.secondary", flexShrink: 0 }}>Reset</Button>
+          </Tooltip>
+        )}
+      </Stack>
+      {dupNames.length > 0 && (
+        <Typography variant="caption" color="warning.main" component="div" sx={{ mt: 0.5 }}>
+          Same name on more than one sample: {dupNames.join(", ")}. They are told apart only by colour.
+        </Typography>
+      )}
 
       <RailHeading>Export</RailHeading>
       <Stack spacing={1}>
         <Grid2>
           <NumberField size="small" label="Width (px)" value={plotWidth} onCommit={setPlotWidth} min={300} max={8000} step={100} />
-          <NumberField size="small" label="Height (px)" value={plotHeight} onCommit={setPlotHeight} min={300} max={8000} step={100} />
+          <NumberField size="small" label={layout === "faceted" && autoHeight ? "Min height (px)" : "Height (px)"} value={plotHeight}
+            onCommit={setPlotHeight} min={300} max={8000} step={100} />
         </Grid2>
+        {layout === "faceted" && (
+          <Tooltip placement="right" title="The figure grows taller (never shorter) so each panel has room for its bars, significance brackets and sample names. Text keeps its size.">
+            <FormControlLabel sx={{ ml: -0.5 }}
+              control={<Switch size="small" checked={autoHeight} onChange={(e) => setAutoHeight(e.target.checked)} />}
+              label={<Typography variant="body2">
+                Taller when the panels need it
+                {autoHeight && figH && figH !== plotHeight ? <Typography component="span" variant="caption" color="text.secondary"> · now {figH} px</Typography> : null}
+              </Typography>} />
+          </Tooltip>
+        )}
         <Grid2>
           <TextField select size="small" label="DPI" value={dpi} onChange={(e) => setDpi(Number(e.target.value))}>
             {[100, 150, 300, 600].map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
@@ -1300,7 +1358,7 @@ export function QpcrView() {
             </Stack>
           ) : (canvasTab === "figure" ? plot?.success : canvasTab === "cp" && cpPlot?.success) ? (
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: { xs: "none", lg: "block" }, flexShrink: 0, pl: 1 }}>
-              {plotWidth} × {plotHeight} px · {dpi} dpi · {exportFormat.toUpperCase()}
+              {plotWidth} × {canvasTab === "figure" ? figH ?? plotHeight : plotHeight} px · {dpi} dpi · {exportFormat.toUpperCase()}
             </Typography>
           ) : null}
         </Box>
