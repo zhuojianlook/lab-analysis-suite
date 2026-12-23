@@ -115,10 +115,18 @@ export function withSavedOrder(store: Store, key: string, order: string[] | null
   return { panels, recent: recent.slice(0, MAX_PANELS) };
 }
 
-export function readGeneOrderStore(): Store {
-  try { return parseStore(localStorage.getItem(PREF_GENE_ORDER)); } catch { return { panels: {}, recent: [] }; }
+/** The same arrangement, for the samples on the figures (per set of samples
+ *  in the ticked runs). Moving a sample never changes which one is the control. */
+export const PREF_SAMPLE_ORDER = "las.qpcr.sampleOrder";
+
+export function readOrderStore(pref: string): Store {
+  try { return parseStore(localStorage.getItem(pref)); } catch { return { panels: {}, recent: [] }; }
 }
 
-export function writeGeneOrderStore(store: Store): void {
-  try { localStorage.setItem(PREF_GENE_ORDER, JSON.stringify(store)); } catch { /* ignore */ }
+export function writeOrderStore(pref: string, store: Store): void {
+  try { localStorage.setItem(pref, JSON.stringify(store)); } catch { /* ignore */ }
 }
+
+export function readGeneOrderStore(): Store { return readOrderStore(PREF_GENE_ORDER); }
+
+export function writeGeneOrderStore(store: Store): void { writeOrderStore(PREF_GENE_ORDER, store); }

@@ -127,3 +127,13 @@ describe("moveAnnouncement", () => {
     expect(moveAnnouncement("KERA", 0, 12)).toBe("KERA moved to position 1 of 12.");
   });
 });
+
+describe("sample order (same helpers)", () => {
+  it("puts the arranged samples first, new ones after in pick order", () => {
+    // Control "Ctrl" was picked first; the user moved "TreatB" to the front.
+    expect(orderGenes(["TreatB", "Ctrl"], ["Ctrl", "TreatA", "TreatB"])).toEqual(["TreatB", "Ctrl", "TreatA"]);
+  });
+  it("keeps samples that are not shown in their saved places", () => {
+    expect(applyShownOrder(["S1", "S2", "S3", "S4"], ["S3", "S1"])).toEqual(["S3", "S2", "S1", "S4"]);
+  });
+});

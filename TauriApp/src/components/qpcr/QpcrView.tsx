@@ -64,7 +64,8 @@ import { QpcrQcView, type SettingsRequest } from "./QpcrQcView";
 import { QPCR_ACCEPT, QPCR_DROP_HINT, classifyQpcrFile, dropProblems, importSummary } from "./qpcrPairing";
 import { instrumentLabel, rawValuesTitle, valueLabel, type ValueWord } from "./qpcrLabels";
 import {
-  applyShownOrder, orderGenes, panelKey, readGeneOrderStore, refsFirst, savedOrderFor, withSavedOrder, writeGeneOrderStore,
+  applyShownOrder, orderGenes, panelKey, PREF_SAMPLE_ORDER, readGeneOrderStore, readOrderStore, refsFirst, savedOrderFor,
+  withSavedOrder, writeGeneOrderStore, writeOrderStore,
 } from "./geneOrder";
 
 const PALETTES: Record<string, string[]> = {
@@ -295,6 +296,8 @@ export function QpcrView() {
   const [showRefs, setShowRefs] = useState(false);
   /** The user's gene order (view-only; see geneOrder.ts), per gene panel. */
   const [geneOrderStore, setGeneOrderStore] = useState(readGeneOrderStore);
+  /** The user's sample order on the figures (view-only too), per set of samples. */
+  const [sampleOrderStore, setSampleOrderStore] = useState(() => readOrderStore(PREF_SAMPLE_ORDER));
   const [sampleLabels, setSampleLabels] = useState(false);
   /** null = automatic: "Vs control only" for panels with many samples (ANOVA), else all pairs. */
   const [bracketsChoice, setBracketsChoice] = useState<"all" | "control" | null>(null);
@@ -369,7 +372,17 @@ export function QpcrView() {
   const cpGenes = targetGenes.length
     ? refsFirst(savedOrder, [...refGenes, ...targetGenes.filter((g) => !refGenes.includes(g))], refGenes)
     : orderGenes(savedOrder, ds.genesAll);
-  const cpSamples = experimental.length ? sampleOrder : samples;
+  // Sample order: what the user arranged, for the samples in the ticked runs.
+  // Samples never arranged keep the order they were picked in (control first).
+  const sampleKey = panelKey(ds.samples);
+  const savedSamples = savedOrderFor(sampleOrderStore, sampleKey);
+  const saveSampleOrder = (order: string[]) => {
+    const next = withSavedOrder(sampleOrderStore, sampleKey, order, ds.samples);
+    writeOrderStore(PREF_SAMPLE_ORDER, next);
+    setSampleOrderStore(next);
+  };
+  const orderSamples = (list: readonly string[]) => orderGenes(savedSamples, list);
+  const cpSamples = orderSamples(experimental.length ? sampleOrder : samples);
   const lowCp = useMemo(
     () => notDetected(ds.runs, ds.genesAll, cpSamples, cpLimit),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -392,7 +405,7 @@ export function QpcrView() {
   const bracketsMode = bracketsChoice ?? (manyPairs ? "control" : "all");
   const buildParams = (sel: Selection) => ({
     gene_order: plottedGenes(sel.genes, sel.refs),
-    sample_order: sel.samples, colors: pick(colors, sel.samples), labels: pick(labels, sel.samples),
+    sample_order: orderSamples(sel.samples), control: sel.samples[0], colors: pick(colors, sel.samples), labels: pick(labels, sel.samples),
     error_type: errorType, layout, plot_type: plotType, show_points: showPoints,
     point_size: pointSize, bar_width: barWidth, theme, significance_level: sigLevel,
     hide_ns: hideNs, title, xlabel, ylabel, font_size: fontSize, value_label: vl,
@@ -691,7 +704,7 @@ export function QpcrView() {
 
   const applyPalette = (name: string) => {
     const pal = PALETTES[name];
-    const order = analyzedSel?.samples ?? cpSamples;
+    const order = analyzedSel ? orderSamples(analyzedSel.samples) : cpSamples;
     setColors((prev) => ({ ...prev, ...Object.fromEntries(order.map((s, i) => [s, pal[i % pal.length]])) }));
   };
 
@@ -901,7 +914,7 @@ export function QpcrView() {
         <Box>
           <Autocomplete multiple size="small" limitTags={6} options={samples.filter((s) => s !== control)}
             value={experimental} onChange={(_, v) => setExperimental(v)} renderOption={sampleOption}
-            renderInput={(p) => <TextField {...p} label="Compare against control" helperText="Plotted in this order, after the control" />} />
+            renderInput={(p) => <TextField {...p} label="Compare against control" helperText="Plotted after the control; rearrange under Figure › Sample order" />} />
           <QuickPicks allLabel="All others" onClear={() => setExperimental([])}
             onAll={() => setExperimental(samples.filter((s) => s !== control))} />
         </Box>
@@ -967,7 +980,8 @@ export function QpcrView() {
     </RailSection>
   );
 
-  const plotSamples = analyzedSel?.samples ?? cpSamples;
+  const plotSamples = analyzedSel ? orderSamples(analyzedSel.samples) : cpSamples;
+  const plotControl = analyzedSel?.samples[0] ?? control;
   const figureSection = (
     <RailSection step={3} title="Figure" done={!!plot?.success} disabled={!analysis}
       summary={analysis ? `${layout === "grouped" ? "Single graph" : "Panel per gene"} · ${plotType} · ${theme}` : "Run the analysis first"}
@@ -1019,6 +1033,30 @@ export function QpcrView() {
               The figure follows the new order after you re-run the analysis.
             </Typography>
           )}
+        </>
+      )}
+      {plotSamples.length > 1 && (
+        <>
+          <Stack direction="row" alignItems="center" sx={{ mt: 2, mb: 0.25 }}>
+            <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10.5, letterSpacing: 0.8, lineHeight: 1.6, flexGrow: 1 }}>
+              Sample order
+            </Typography>
+            <Tooltip title="Sort alphabetically">
+              <Button size="small" onClick={() => saveSampleOrder(applyShownOrder(savedSamples, [...plotSamples].sort((a, b) => a.localeCompare(b))))}
+                sx={{ minWidth: 0, px: 0.75 }}>A–Z</Button>
+            </Tooltip>
+            <Tooltip title="Back to the order the samples were chosen in (control first)">
+              <Button size="small" color="inherit" onClick={() => saveSampleOrder([])} sx={{ minWidth: 0, px: 0.75, color: "text.secondary" }}>
+                Reset
+              </Button>
+            </Tooltip>
+          </Stack>
+          <GeneOrderList genes={plotSamples} label="Sample order" helpId="qpcr-sample-order-help"
+            tagOf={(s) => (s === plotControl ? "(control)" : undefined)}
+            onChange={(next) => saveSampleOrder(applyShownOrder(savedSamples, next))} />
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.25 }}>
+            Sets the order on both figures (fold change and {vl} values). The control stays the control wherever it sits.
+          </Typography>
         </>
       )}
       <Box sx={{ mt: 1 }}>

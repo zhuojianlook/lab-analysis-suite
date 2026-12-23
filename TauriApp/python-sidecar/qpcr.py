@@ -1140,7 +1140,8 @@ class PlotRequest(BaseModel):
     theme: str = "prism"                      # prism | classic | minimal
     significance_level: float = 0.05
     hide_ns: bool = True
-    brackets: str = "all"                     # all | control (only comparisons with the control = first sample)
+    brackets: str = "all"                     # all | control (only comparisons with the control)
+    control: Optional[str] = None             # the control sample; None = the first in sample_order (older callers)
     sample_labels: bool = False               # faceted: sample names under each panel (the legend names them otherwise)
     title: str = "Fold change per gene"
     xlabel: str = "Sample"
@@ -1186,7 +1187,7 @@ def _build_comparisons(body: PlotRequest):
     out = []
     rows = [(r["Gene"], r["Control"], r["Experimental"], r.get("p_val")) for r in body.ttest_results]
     rows += [(r["Gene"], r["Group1"], r["Group2"], r.get("p_val")) for r in body.anova_tukey_results]
-    control = body.sample_order[0] if body.sample_order else None
+    control = body.control or (body.sample_order[0] if body.sample_order else None)
     for gene, s1, s2, p in rows:
         if p is None:            # untestable (single replicate / zero variance) — draw nothing
             continue

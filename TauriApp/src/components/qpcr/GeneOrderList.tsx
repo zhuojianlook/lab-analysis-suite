@@ -24,15 +24,22 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-/** Reorderable list of the plotted genes. Drag a row (pointer events, so it
+/** Reorderable list of the plotted genes (or samples: pass `label`, `helpId` and `tagOf`). Drag a row (pointer events, so it
  *  works the same in every webview and never meets the file-drop zone), or
  *  use the handle from the keyboard: Alt+↑/↓ moves a gene; Space picks it up,
  *  the arrows move it, Space/Enter drops it and Escape puts it back. */
-export function GeneOrderList({ genes, refs, onChange }: {
+export function GeneOrderList({ genes, refs, onChange, label = "Gene order", helpId = "qpcr-gene-order-help", tagOf }: {
   genes: string[];
-  refs: ReadonlySet<string>;
+  refs?: ReadonlySet<string>;
   onChange: (next: string[]) => void;
+  /** Accessible name of the list. */
+  label?: string;
+  /** id of the help line (unique per list on the page). */
+  helpId?: string;
+  /** Short note after an item, e.g. "(control)"; defaults to "(ref)" for `refs`. */
+  tagOf?: (item: string) => string | undefined;
 }) {
+  const tag = tagOf ?? ((g: string) => (refs?.has(g) ? "(ref)" : undefined));
   const rows = useRef(new Map<string, HTMLElement>());
   const list = useRef<HTMLElement | null>(null);
   const handles = useRef(new Map<string, HTMLElement>());
@@ -205,7 +212,7 @@ export function GeneOrderList({ genes, refs, onChange }: {
 
   return (
     <Box>
-      <Box role="list" aria-label="Gene order" ref={list} sx={{ position: "relative", userSelect: "none" }}>
+      <Box role="list" aria-label={label} ref={list} sx={{ position: "relative", userSelect: "none" }}>
         {drag && !drag.outside && (
           <Box aria-hidden sx={{
             position: "absolute", left: 0, right: 0, top: drag.target * step, height: step, borderRadius: 1,
@@ -245,7 +252,7 @@ export function GeneOrderList({ genes, refs, onChange }: {
                 ref={(el: HTMLElement | null) => { if (el) handles.current.set(g, el); else handles.current.delete(g); }}
                 aria-label={`Move ${g}, position ${i + 1} of ${genes.length}`}
                 aria-pressed={isGrabbed}
-                aria-describedby="qpcr-gene-order-help"
+                aria-describedby={helpId}
                 onKeyDown={(e) => onHandleKey(e, g)}
                 onBlur={() => { if (isGrabbed) setGrabbed(null); }}
                 sx={{
@@ -256,12 +263,12 @@ export function GeneOrderList({ genes, refs, onChange }: {
                 <DragIndicatorIcon sx={{ fontSize: 18 }} />
               </Box>
               <Typography variant="body2" noWrap sx={{ flexGrow: 1, minWidth: 0 }}>{g}</Typography>
-              {refs.has(g) && <Typography variant="caption" color="text.secondary">(ref)</Typography>}
+              {tag(g) && <Typography variant="caption" color="text.secondary">{tag(g)}</Typography>}
             </Box>
           );
         })}
       </Box>
-      <Typography id="qpcr-gene-order-help" variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+      <Typography id={helpId} variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
         Drag to reorder (drop beside the list to cancel), or focus a handle and press Alt+↑/↓.
       </Typography>
       <Box aria-live="polite" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }}>
