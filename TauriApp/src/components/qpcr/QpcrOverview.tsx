@@ -3,6 +3,7 @@ import { Box, Chip, Stack, Typography } from "@mui/material";
 import type { QpcrLibraryRun } from "../../api/client";
 import { RecordTable } from "../shared/RecordTable";
 import { wellCounts, type Dataset } from "./qpcrData";
+import { instrumentLabel, runMethodText } from "./qpcrLabels";
 
 const th: CSSProperties = {
   textAlign: "center", padding: "5px 10px", position: "sticky", top: 0, zIndex: 1,
@@ -68,17 +69,24 @@ function Matrix({
 }
 
 /** What the included runs contain: a run summary, then genes x runs and
- *  samples x runs maps (well counts; amber = mostly at/above the Cp limit).
+ *  samples x runs maps (well counts; amber = mostly at/above the Cp / Ct limit).
  *  Memoised: the per-run maps are costly and the parent re-renders on every
  *  keystroke, while these props only change with the data or selection. */
 export const QpcrOverview = memo(function QpcrOverview({
-  ds, refGenes, targetGenes, cpLimit,
+  ds, refGenes, targetGenes, cpLimit, valueWord = "Cp",
 }: {
   ds: Dataset; refGenes: string[]; targetGenes: string[]; cpLimit: number;
+  /** "Cp" / "Ct" / "Cq" for the ticked runs (display only). */
+  valueWord?: string;
 }) {
+  const anyQc = ds.runs.some((r) => r.has_curves || r.n_flagged || r.n_omitted);
   const runRows = ds.runs.map((r) => ({
-    Run: r.name, Source: r.source === "manual" ? "Manual entry" : "LightCycler", Added: r.added_at.replace("T", " "),
+    Run: r.name, Source: instrumentLabel(r), Added: r.added_at.replace("T", " "),
     Wells: r.n_wells, Undetermined: r.n_undetermined, Genes: r.genes.length, Samples: r.samples.length,
+    ...(anyQc ? {
+      Flagged: r.n_flagged ?? 0, Omitted: r.n_omitted ?? 0,
+      Method: runMethodText(r),
+    } : {}),
   }));
 
   const geneCell = (gene: string, run: QpcrLibraryRun): Cell | null => {
@@ -93,8 +101,8 @@ export const QpcrOverview = memo(function QpcrOverview({
       text: String(n),
       warn: lowSamples.length > 0,
       title: [
-        `${n} wells`, Number.isFinite(mean) ? `mean Cp ${mean.toFixed(1)}` : "no Cp values",
-        lowSamples.length ? `≥ Cp ${cpLimit} in: ${lowSamples.join(", ")}` : "",
+        `${n} wells`, Number.isFinite(mean) ? `mean ${valueWord} ${mean.toFixed(1)}` : `no ${valueWord} values`,
+        lowSamples.length ? `≥ ${valueWord} ${cpLimit} in: ${lowSamples.join(", ")}` : "",
       ].filter(Boolean).join(" · "),
     };
   };
@@ -116,7 +124,7 @@ export const QpcrOverview = memo(function QpcrOverview({
       <RecordTable rows={runRows} title={`Included runs (${ds.runs.length})`} downloadName="qpcr_runs.csv" />
       <Matrix
         title={`Genes × runs (${ds.genesAll.length})`}
-        hint={`Wells per run; amber = at or above Cp ${cpLimit} (or undetermined) in half or more of a sample's wells. Hover for mean Cp.`}
+        hint={`Wells per run; amber = at or above ${valueWord} ${cpLimit} (or undetermined) in half or more of a sample's wells. Hover for mean ${valueWord}.`}
         rows={ds.genesAll} runs={ds.runs} cell={geneCell} tag={geneTag}
       />
       <Matrix

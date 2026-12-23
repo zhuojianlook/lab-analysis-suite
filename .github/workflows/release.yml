@@ -67,6 +67,7 @@ jobs:
             --hidden-import=config --hidden-import=r_bridge \
             --hidden-import=r_settings --hidden-import=r_packages --hidden-import=rjobs \
             --hidden-import=platemap --hidden-import=qpcr --hidden-import=qpcr_library \
+            --hidden-import=qpcr_eds --hidden-import=qpcr_ct --hidden-import=scipy.signal \
             --hidden-import=graph --hidden-import=graph_stats --hidden-import=graph_plot --hidden-import=graph_library \
             --hidden-import=circos --hidden-import=circos_import --hidden-import=circos_genesets \
             --hidden-import=circos_layout --hidden-import=circos_plot \

@@ -38,6 +38,10 @@ pyinstaller --onefile \
     --hidden-import=rjobs \
     --hidden-import=platemap \
     --hidden-import=qpcr \
+    --hidden-import=qpcr_library \
+    --hidden-import=qpcr_eds \
+    --hidden-import=qpcr_ct \
+    --hidden-import=scipy.signal \
     --hidden-import=xcelligence \
     --hidden-import=rnaseq \
     --hidden-import=scrna \

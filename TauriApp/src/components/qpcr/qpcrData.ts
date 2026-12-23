@@ -58,9 +58,11 @@ export function wellCounts(runs: QpcrLibraryRun[], gene: string, sample: string 
 }
 
 /** Genes that are effectively not detected in some samples: for a gene x
- *  sample, at least half of its wells are undetermined or at/above the Cp
- *  limit (LightCycler reports wells that never amplified at its cycle cap,
- *  e.g. exactly 35). Returns gene -> the samples where that happens. */
+ *  sample, at least half of its wells are undetermined or at/above the Cp /
+ *  Ct limit (LightCycler reports wells that never amplified at its cycle cap,
+ *  e.g. exactly 35; QuantStudio wells that never cross the threshold are
+ *  stored as undetermined). Omitted wells are not in `cells`. Returns gene ->
+ *  the samples where that happens. */
 export function notDetected(
   runs: QpcrLibraryRun[], genes: string[], samples: string[], limit: number,
 ): Map<string, string[]> {

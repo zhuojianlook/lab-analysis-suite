@@ -1,0 +1,1494 @@
+{
+ "_about": "Output of the LightCycler path before QuantStudio support, for sample-data/qpcr/demo_* (synthetic). analyze: [best_of_three False/True] x [cp_max None, 35, 20.5], reference GAPDH, control = first sample.",
+ "analyze": [
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.0,
+     "Fold_Change": 1.0,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A7",
+     "dCp": 5.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A8",
+     "dCp": 5.100000000000001,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A9",
+     "dCp": 4.899999999999999,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.0,
+     "Fold_Change": 2.0,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A10",
+     "dCp": 4.0,
+     "ddCp": -1.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.1,
+     "Fold_Change": 1.866065983073613,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A11",
+     "dCp": 4.100000000000001,
+     "ddCp": -0.8999999999999986
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 23.9,
+     "Fold_Change": 2.1435469250725885,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A12",
+     "dCp": 3.8999999999999986,
+     "ddCp": -1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.0,
+     "Fold_Change": 1.0,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B1",
+     "dCp": 3.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B2",
+     "dCp": 3.1000000000000014,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 22.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B3",
+     "dCp": 2.8999999999999986,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.0,
+     "Fold_Change": 0.5,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B4",
+     "dCp": 4.0,
+     "ddCp": 1.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.1,
+     "Fold_Change": 0.46651649576840326,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B5",
+     "dCp": 4.100000000000001,
+     "ddCp": 1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.9,
+     "Fold_Change": 0.5358867312681471,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B6",
+     "dCp": 3.8999999999999986,
+     "ddCp": 0.8999999999999986
+    }
+   ],
+   "anova_tukey_results": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Treat",
+     "mean": 0.5008010756788501,
+     "n": 3,
+     "sd": 0.03469205507036034,
+     "sem": 0.020029467333613864
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Treat",
+     "mean": 2.0032043027154005,
+     "n": 3,
+     "sd": 0.13876822028144137,
+     "sem": 0.08011786933445546
+    }
+   ],
+   "ttest_results": [
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "IL6",
+     "T_Statistic": 11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    },
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "MYC",
+     "T_Statistic": -11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.0,
+     "Fold_Change": 1.0,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A7",
+     "dCp": 5.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A8",
+     "dCp": 5.100000000000001,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "MYC",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A9",
+     "dCp": 4.899999999999999,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.0,
+     "Fold_Change": 2.0,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A10",
+     "dCp": 4.0,
+     "ddCp": -1.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.1,
+     "Fold_Change": 1.866065983073613,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A11",
+     "dCp": 4.100000000000001,
+     "ddCp": -0.8999999999999986
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 23.9,
+     "Fold_Change": 2.1435469250725885,
+     "Gene": "MYC",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A12",
+     "dCp": 3.8999999999999986,
+     "ddCp": -1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.0,
+     "Fold_Change": 1.0,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B1",
+     "dCp": 3.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B2",
+     "dCp": 3.1000000000000014,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 22.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "IL6",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B3",
+     "dCp": 2.8999999999999986,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.0,
+     "Fold_Change": 0.5,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B4",
+     "dCp": 4.0,
+     "ddCp": 1.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.1,
+     "Fold_Change": 0.46651649576840326,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B5",
+     "dCp": 4.100000000000001,
+     "ddCp": 1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.9,
+     "Fold_Change": 0.5358867312681471,
+     "Gene": "IL6",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B6",
+     "dCp": 3.8999999999999986,
+     "ddCp": 0.8999999999999986
+    }
+   ],
+   "anova_tukey_results": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Treat",
+     "mean": 0.5008010756788501,
+     "n": 3,
+     "sd": 0.03469205507036034,
+     "sem": 0.020029467333613864
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Treat",
+     "mean": 2.0032043027154005,
+     "n": 3,
+     "sd": 0.13876822028144137,
+     "sem": 0.08011786933445546
+    }
+   ],
+   "ttest_results": [
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "IL6",
+     "T_Statistic": 11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    },
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "MYC",
+     "T_Statistic": -11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    }
+   ],
+   "anova_tukey_results": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    }
+   ],
+   "ttest_results": [],
+   "warnings": []
+  },
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.0,
+     "Fold_Change": 1.0,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A7",
+     "dCp": 5.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A8",
+     "dCp": 5.100000000000001,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A9",
+     "dCp": 4.899999999999999,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.0,
+     "Fold_Change": 2.0,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A10",
+     "dCp": 4.0,
+     "ddCp": -1.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.1,
+     "Fold_Change": 1.866065983073613,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A11",
+     "dCp": 4.100000000000001,
+     "ddCp": -0.8999999999999986
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 23.9,
+     "Fold_Change": 2.1435469250725885,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A12",
+     "dCp": 3.8999999999999986,
+     "ddCp": -1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.0,
+     "Fold_Change": 1.0,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B1",
+     "dCp": 3.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B2",
+     "dCp": 3.1000000000000014,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 22.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B3",
+     "dCp": 2.8999999999999986,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.0,
+     "Fold_Change": 0.5,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B4",
+     "dCp": 4.0,
+     "ddCp": 1.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.1,
+     "Fold_Change": 0.46651649576840326,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B5",
+     "dCp": 4.100000000000001,
+     "ddCp": 1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.9,
+     "Fold_Change": 0.5358867312681471,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B6",
+     "dCp": 3.8999999999999986,
+     "ddCp": 0.8999999999999986
+    }
+   ],
+   "anova_tukey_results": [],
+   "best_of_three_note": "Best of three: no gene \u00d7 sample has more than 3 replicates, so no wells were left out.",
+   "excluded_wells": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Treat",
+     "mean": 0.5008010756788501,
+     "n": 3,
+     "sd": 0.03469205507036034,
+     "sem": 0.020029467333613864
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Treat",
+     "mean": 2.0032043027154005,
+     "n": 3,
+     "sd": 0.13876822028144137,
+     "sem": 0.08011786933445546
+    }
+   ],
+   "ttest_results": [
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "IL6",
+     "T_Statistic": 11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    },
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "MYC",
+     "T_Statistic": -11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.0,
+     "Fold_Change": 1.0,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A7",
+     "dCp": 5.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 25.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A8",
+     "dCp": 5.100000000000001,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A9",
+     "dCp": 4.899999999999999,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.0,
+     "Fold_Change": 2.0,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A10",
+     "dCp": 4.0,
+     "ddCp": -1.0
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 24.1,
+     "Fold_Change": 1.866065983073613,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A11",
+     "dCp": 4.100000000000001,
+     "ddCp": -0.8999999999999986
+    },
+    {
+     "Control_dCp": 5.0,
+     "Cp": 23.9,
+     "Fold_Change": 2.1435469250725885,
+     "Gene": "MYC",
+     "Run": "demo",
+     "SD": 0.13876822028144137,
+     "SEM": 0.08011786933445546,
+     "Sample": "Treat",
+     "Well": "A12",
+     "dCp": 3.8999999999999986,
+     "ddCp": -1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.0,
+     "Fold_Change": 1.0,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B1",
+     "dCp": 3.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B2",
+     "dCp": 3.1000000000000014,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 22.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "B3",
+     "dCp": 2.8999999999999986,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.0,
+     "Fold_Change": 0.5,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B4",
+     "dCp": 4.0,
+     "ddCp": 1.0
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 24.1,
+     "Fold_Change": 0.46651649576840326,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B5",
+     "dCp": 4.100000000000001,
+     "ddCp": 1.1000000000000014
+    },
+    {
+     "Control_dCp": 3.0,
+     "Cp": 23.9,
+     "Fold_Change": 0.5358867312681471,
+     "Gene": "IL6",
+     "Run": "demo",
+     "SD": 0.03469205507036034,
+     "SEM": 0.020029467333613864,
+     "Sample": "Treat",
+     "Well": "B6",
+     "dCp": 3.8999999999999986,
+     "ddCp": 0.8999999999999986
+    }
+   ],
+   "anova_tukey_results": [],
+   "best_of_three_note": "Best of three: no gene \u00d7 sample has more than 3 replicates, so no wells were left out.",
+   "excluded_wells": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "IL6",
+     "Sample": "Treat",
+     "mean": 0.5008010756788501,
+     "n": 3,
+     "sd": 0.03469205507036034,
+     "sem": 0.020029467333613864
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "MYC",
+     "Sample": "Treat",
+     "mean": 2.0032043027154005,
+     "n": 3,
+     "sd": 0.13876822028144137,
+     "sem": 0.08011786933445546
+    }
+   ],
+   "ttest_results": [
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "IL6",
+     "T_Statistic": 11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    },
+    {
+     "Control": "Ctrl",
+     "Experimental": "Treat",
+     "Gene": "MYC",
+     "T_Statistic": -11.18177762564471,
+     "n_control": 3,
+     "n_experimental": 3,
+     "p_val": 0.0016776187263139054
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "analysis_data": [
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A1",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A2",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Ctrl",
+     "Well": "A3",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.0,
+     "Fold_Change": 1.0,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A4",
+     "dCp": 0.0,
+     "ddCp": 0.0
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 19.9,
+     "Fold_Change": 1.0717734625362942,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A5",
+     "dCp": -0.10000000000000142,
+     "ddCp": -0.10000000000000142
+    },
+    {
+     "Control_dCp": 0.0,
+     "Cp": 20.1,
+     "Fold_Change": 0.9330329915368065,
+     "Gene": "GAPDH",
+     "Run": "demo",
+     "SD": 0.06938411014072068,
+     "SEM": 0.04005893466722773,
+     "Sample": "Treat",
+     "Well": "A6",
+     "dCp": 0.10000000000000142,
+     "ddCp": 0.10000000000000142
+    }
+   ],
+   "anova_tukey_results": [],
+   "best_of_three_note": "Best of three: no gene \u00d7 sample has more than 3 replicates, so no wells were left out.",
+   "excluded_wells": [],
+   "summary": [
+    {
+     "Gene": "GAPDH",
+     "Sample": "Ctrl",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    },
+    {
+     "Gene": "GAPDH",
+     "Sample": "Treat",
+     "mean": 1.0016021513577003,
+     "n": 3,
+     "sd": 0.06938411014072068,
+     "sem": 0.04005893466722773
+    }
+   ],
+   "ttest_results": [],
+   "warnings": []
+  }
+ ],
+ "library": [
+  {
+   "cells": [
+    {
+     "cps": [
+      20.0,
+      20.1,
+      19.9
+     ],
+     "gene": "GAPDH",
+     "n_nd": 0,
+     "sample": "Ctrl"
+    },
+    {
+     "cps": [
+      20.0,
+      19.9,
+      20.1
+     ],
+     "gene": "GAPDH",
+     "n_nd": 0,
+     "sample": "Treat"
+    },
+    {
+     "cps": [
+      23.0,
+      23.1,
+      22.9
+     ],
+     "gene": "IL6",
+     "n_nd": 0,
+     "sample": "Ctrl"
+    },
+    {
+     "cps": [
+      24.0,
+      24.1,
+      23.9
+     ],
+     "gene": "IL6",
+     "n_nd": 0,
+     "sample": "Treat"
+    },
+    {
+     "cps": [
+      25.0,
+      25.1,
+      24.9
+     ],
+     "gene": "MYC",
+     "n_nd": 0,
+     "sample": "Ctrl"
+    },
+    {
+     "cps": [
+      24.0,
+      24.1,
+      23.9
+     ],
+     "gene": "MYC",
+     "n_nd": 0,
+     "sample": "Treat"
+    }
+   ],
+   "genes": [
+    "GAPDH",
+    "IL6",
+    "MYC"
+   ],
+   "n_undetermined": 0,
+   "n_wells": 18,
+   "name": "demo",
+   "samples": [
+    "Ctrl",
+    "Treat"
+   ],
+   "source": "lightcycler"
+  }
+ ]
+}

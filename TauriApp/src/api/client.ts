@@ -265,16 +265,44 @@ export async function jobStatus(tab: string, jobId: string): Promise<RJobStatus>
 /** Measured Cp values (+ undetermined count) for one gene x sample in a run. */
 export interface QpcrLibraryCell { gene: string; sample: string; cps: number[]; n_nd: number }
 
+export type QpcrInstrument = "LightCycler" | "QuantStudio" | "Manual entry";
+/** What the run's values are called: LightCycler and manual runs report Cp,
+ *  QuantStudio runs Ct (a mixed selection is shown as "Cq"; see qpcrLabels.ts).
+ *  Internal keys and CSV columns stay Cp / dCp / ddCp. */
+export type QpcrValueLabel = "Cp" | "Ct";
+
+export interface QpcrSettingsSummary {
+  threshold_mode: "auto" | "fixed";
+  baseline_mode: "auto" | "fixed";
+  /** Genes with their own threshold or baseline. */
+  custom_genes: number;
+}
+
 export interface QpcrLibraryRun {
   id: number;
   name: string;
-  source: "lightcycler" | "manual";
+  source: "lightcycler" | "manual" | "quantstudio";
   added_at: string;
   n_wells: number;
   n_undetermined: number;
   genes: string[];
   samples: string[];
+  /** Omitted wells are left out of these cells. */
   cells: QpcrLibraryCell[];
+  // Optional so an older engine still works (then: LightCycler/manual, no curves).
+  instrument?: QpcrInstrument;
+  value_label?: QpcrValueLabel;
+  /** True for QuantStudio runs: amplification/melt curves are stored. */
+  has_curves?: boolean;
+  n_cycles?: number | null;
+  /** Wells with at least one QC flag. */
+  n_flagged?: number;
+  /** Wells the user omitted (excluded from analysis, still shown greyed). */
+  n_omitted?: number;
+  settings_summary?: QpcrSettingsSummary | null;
+  /** QuantStudio runs: "vendor" = Ct from the QuantStudio software's results saved
+   *  in the file; "computed" = calculated by the app. null / absent otherwise. */
+  ct_source?: "computed" | "vendor" | null;
 }
 
 /** The persistent run library (SQLite in the app-data dir). */
@@ -285,7 +313,124 @@ export interface QpcrImportResult extends QpcrLibrary {
   replaced: string[];
   unpaired: string[];
   errors: string[];
+  /** Plain-language notes, e.g. "Ct calculated by the app …; 3 wells flagged". */
+  notes?: string[];
 }
+
+// ── qPCR QC (QuantStudio curves, per-well omit) ─────────
+
+export type CtMode = "auto" | "fixed";
+
+/** Per-gene overrides of the run's baseline / threshold (only the keys set apply). */
+export interface CtGeneSettings {
+  baseline_mode?: CtMode;
+  baseline_start?: number;
+  baseline_end?: number;
+  threshold_mode?: CtMode;
+  threshold?: number;
+}
+
+/** The analysis settings of a QuantStudio run (the engine may send more keys;
+ *  they are sent back unchanged). */
+export interface CtSettings {
+  baseline_mode: CtMode;
+  baseline_start: number;
+  baseline_end: number;
+  threshold_mode: CtMode;
+  /** ΔRn; used when threshold_mode is "fixed". */
+  threshold: number;
+  smoothing: boolean;
+  /** Use the Ct of wells that crossed the threshold but failed the checks. */
+  keep_inconclusive: boolean;
+  /** Flag wells with Ct at or above this (LATE_CT). */
+  late_ct: number;
+  genes: Record<string, CtGeneSettings>;
+}
+
+/** The analysis settings read from the .eds (display only; never applied as such). */
+export interface QpcrFileSettings {
+  auto_threshold?: boolean;
+  threshold?: number;
+  auto_baseline?: boolean;
+  baseline?: [number, number];
+  smoothing?: boolean;
+  [k: string]: unknown;
+}
+
+export interface QpcrQcRun {
+  id: number;
+  name: string;
+  instrument: QpcrInstrument;
+  value_label: QpcrValueLabel;
+  n_cycles: number | null;
+  plate_rows: number | null;
+  plate_cols: number | null;
+  has_melt: boolean;
+  /** "computed" (by the app) | "vendor" (QuantStudio software's own result in the file). */
+  ct_source: string | null;
+  algo_version: string | null;
+}
+
+export interface QpcrQcGene {
+  gene: string;
+  threshold: number | null;
+  threshold_mode: string;
+  exp_lo: number | null;
+  exp_hi: number | null;
+  n_amp: number;
+  tm_ref: number | null;
+  flags: string[];
+  baseline_mode: string;
+  /** What the automatic threshold would be (shown next to a manual one); optional. */
+  threshold_auto?: number | null;
+}
+
+export interface QpcrQcWell {
+  well: string;
+  gene: string;
+  sample: string;
+  /** The value used for analysis (null = undetermined). */
+  ct: number | null;
+  /** Where the curve crossed the threshold, even if it failed the checks. */
+  ct_raw: number | null;
+  /** 1 amplified, 0 inconclusive (crossed but failed checks), -1 no amplification; null without curves. */
+  amp_status: number | null;
+  /** Baseline cycles [start, end] (inclusive). */
+  baseline: [number, number] | null;
+  /** Melt peaks [[Tm °C, height relative to the main peak], ...]. */
+  tm: [number, number][];
+  flags: string[];
+  omitted: boolean;
+  /** Replicate spread too large in this well's gene × sample group. */
+  highsd: boolean;
+}
+
+export interface QpcrQcResponse {
+  run: QpcrQcRun;
+  file_settings: QpcrFileSettings;
+  settings: CtSettings;
+  genes: QpcrQcGene[];
+  wells: QpcrQcWell[];
+}
+
+export interface QpcrCurvesRequest {
+  run_id: number;
+  genes?: string[];
+  wells?: string[];
+  kind: "amp" | "melt" | "both";
+}
+
+export interface QpcrCurvesResponse {
+  cycles: number[];
+  amp: { well: string; rn: number[]; drn: number[] }[];
+  thresholds: Record<string, number>;
+  /** -dF/dT in `d`, on the `t` grid. */
+  melt: { well: string; t: number[]; f: number[]; d: number[] }[];
+}
+
+/** After omit / reanalyse the run is saved under the same name with a NEW id. */
+export interface QpcrRunUpdateResult extends QpcrLibrary { run_id: number }
+export interface QpcrReanalyseResult extends QpcrRunUpdateResult { replaced: string[] }
 
 export interface QpcrAnalyzeResult {
   analysis_data: Record<string, unknown>[];
@@ -313,7 +458,8 @@ export async function getQpcrLibrary(): Promise<QpcrLibrary> {
   return apiJson<QpcrLibrary>("/api/qpcr/library");
 }
 
-/** Parse LightCycler *_qpcr.txt + *_platemap.txt pairs into the library (same name replaces). */
+/** Parse LightCycler *_qpcr.txt or QuantStudio *_qpcr.eds / *.eds files with
+ *  their *_platemap.txt into the library (same name replaces). */
 export async function importQpcrRuns(files: File[]): Promise<QpcrImportResult> {
   return parseApi<QpcrImportResult>(await uploadFiles("/api/qpcr/library/import", files, "files"));
 }
@@ -330,6 +476,29 @@ export async function saveQpcrManualRun(
 
 export async function deleteQpcrRun(runId: number): Promise<QpcrLibrary> {
   return apiJson<QpcrLibrary>("/api/qpcr/library/delete", "POST", JSON.stringify({ run_id: runId }));
+}
+
+/** One run's wells with their QC details (curves come separately). Works for
+ *  every run; LightCycler / manual runs have values only. */
+export async function getQpcrQc(runId: number): Promise<QpcrQcResponse> {
+  return apiJson<QpcrQcResponse>("/api/qpcr/library/qc", "POST", JSON.stringify({ run_id: runId }));
+}
+
+export async function getQpcrCurves(req: QpcrCurvesRequest): Promise<QpcrCurvesResponse> {
+  return apiJson<QpcrCurvesResponse>("/api/qpcr/library/curves", "POST", JSON.stringify(req));
+}
+
+/** Re-analyse a QuantStudio run with new settings. `dryRun` returns the QC
+ *  view of the result without saving; otherwise the run is saved (new id). */
+export async function reanalyseQpcrRun(runId: number, settings: CtSettings, dryRun: true): Promise<QpcrQcResponse>;
+export async function reanalyseQpcrRun(runId: number, settings: CtSettings, dryRun: false): Promise<QpcrReanalyseResult>;
+export async function reanalyseQpcrRun(runId: number, settings: CtSettings, dryRun: boolean): Promise<QpcrQcResponse | QpcrReanalyseResult> {
+  return apiJson("/api/qpcr/library/reanalyse", "POST", JSON.stringify({ run_id: runId, settings, dry_run: dryRun }));
+}
+
+/** Omit (or include again) wells of any run; the run gets a new id. */
+export async function omitQpcrWells(runId: number, wells: string[], omitted: boolean): Promise<QpcrRunUpdateResult> {
+  return apiJson<QpcrRunUpdateResult>("/api/qpcr/library/omit", "POST", JSON.stringify({ run_id: runId, wells, omitted }));
 }
 
 export async function plotQpcrCp(body: Record<string, unknown>): Promise<RunRResponse> {

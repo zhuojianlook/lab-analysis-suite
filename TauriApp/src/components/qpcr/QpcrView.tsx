@@ -33,6 +33,8 @@ import InsertChartOutlinedIcon from "@mui/icons-material/InsertChartOutlined";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import RefreshIcon from "@mui/icons-material/Refresh";
+import ShowChartIcon from "@mui/icons-material/ShowChart";
+import TuneIcon from "@mui/icons-material/Tune";
 import {
   analyzeQpcr,
   deleteQpcrRun,
@@ -58,6 +60,9 @@ import { QpcrManualEntry } from "./QpcrManualEntry";
 import { QpcrOverview } from "./QpcrOverview";
 import { assignColors, buildDataset, notDetected, pick } from "./qpcrData";
 import { GeneOrderList } from "./GeneOrderList";
+import { QpcrQcView, type SettingsRequest } from "./QpcrQcView";
+import { QPCR_ACCEPT, QPCR_DROP_HINT, classifyQpcrFile, dropProblems, importSummary } from "./qpcrPairing";
+import { instrumentLabel, rawValuesTitle, valueLabel, type ValueWord } from "./qpcrLabels";
 import {
   applyShownOrder, orderGenes, panelKey, readGeneOrderStore, refsFirst, savedOrderFor, withSavedOrder, writeGeneOrderStore,
 } from "./geneOrder";
@@ -86,7 +91,7 @@ type Step = "data" | "analysis" | "figure";
 type StepError = { step: Step; msg: string } | null;
 /** `boKey`: the inputs that decide which wells best of three leaves out. */
 type Selection = { genes: string[]; refs: string[]; samples: string[]; key: string; boKey: string };
-type CanvasTab = "overview" | "cp" | "figure" | "results";
+type CanvasTab = "overview" | "cp" | "figure" | "results" | "qc";
 
 /** A figure response; `notes` = what the engine had to leave off the figure. */
 type PlotResult = RunRResponse & { notes?: string[] };
@@ -150,7 +155,7 @@ function OptionRow({ props, label, note, warn }: {
 /** Guidance shown on the canvas before there is anything to show. */
 function CanvasEmpty({ active, action }: { active: number; action?: ReactNode }) {
   const steps = [
-    "Add runs to the library — drop LightCycler *_qpcr.txt + *_platemap.txt pairs, or type Cp values on a plate. They stay in the library for next time.",
+    "Add runs to the library — drop LightCycler *_qpcr.txt or QuantStudio *_qpcr.eds files with their *_platemap.txt, or type Cp values on a plate. They stay in the library for next time.",
     "Tick the runs to analyse, choose reference and target genes, the control and the samples to compare, then run ΔΔCt.",
     "Style the figure on the left — it re-renders live — and export it as PNG or TIFF.",
   ];
@@ -213,8 +218,8 @@ function breakAfterSeparators(s: string): ReactNode {
 }
 
 /** The wells best of three left out, grouped by run (the run name heads its
- *  group in full, so two plates are easy to tell apart): gene, sample, well, Cp. */
-function LeftOutTable({ rows }: { rows: QpcrExcludedWell[] }) {
+ *  group in full, so two plates are easy to tell apart): gene, sample, well, value. */
+function LeftOutTable({ rows, vl }: { rows: QpcrExcludedWell[]; vl: ValueWord }) {
   const cell = { py: 0.25, pr: 0.75, fontSize: 12, verticalAlign: "top" as const, overflowWrap: "anywhere" as const };
   const runs: string[] = [];
   const byRun = new Map<string, QpcrExcludedWell[]>();
@@ -231,7 +236,7 @@ function LeftOutTable({ rows }: { rows: QpcrExcludedWell[] }) {
         "& .run": { pt: 0.75, fontWeight: 600, borderBottom: 1, borderColor: "divider" },
       }}>
         <colgroup><col style={{ width: "24%" }} /><col style={{ width: "46%" }} /><col style={{ width: "13%" }} /><col style={{ width: "17%" }} /></colgroup>
-        <thead><tr><th>Gene</th><th>Sample</th><th>Well</th><th className="num">Cp</th></tr></thead>
+        <thead><tr><th>Gene</th><th>Sample</th><th>Well</th><th className="num">{vl}</th></tr></thead>
         <tbody>
           {runs.map((run) => (
             <Fragment key={run}>
@@ -314,6 +319,9 @@ export function QpcrView() {
   const [plot, setPlot] = useState<RunRResponse | null>(null);
   const [liveUpdate, setLiveUpdate] = useState(true);
   const [cpPlot, setCpPlot] = useState<RunRResponse | null>(null);
+  /** Open a QuantStudio run's analysis settings on the QC curves tab. */
+  const [settingsReq, setSettingsReq] = useState<SettingsRequest>(null);
+  const [omitOpen, setOmitOpen] = useState(false);
 
   // ── ui ────────────────────────────────────────────────────────────────────
   const [open, setOpen] = useState<Record<Step, boolean>>({ data: true, analysis: false, figure: false });
@@ -339,6 +347,9 @@ export function QpcrView() {
     [library, includedKey],
   );
   const genes = useCommon ? ds.genesCommon : ds.genesAll;
+  /** "Cp" (LightCycler / manual), "Ct" (QuantStudio) or "Cq" (a mix) — display only. */
+  const vl = valueLabel(ds.runs);
+  const anyCurves = ds.runs.some((r) => r.has_curves);
   const samples = ds.samples;
   const sampleOrder = control ? [control, ...experimental] : experimental;
   // Gene order: what the user arranged, for the genes in the ticked runs.
@@ -384,7 +395,7 @@ export function QpcrView() {
     sample_order: sel.samples, colors: pick(colors, sel.samples), labels: pick(labels, sel.samples),
     error_type: errorType, layout, plot_type: plotType, show_points: showPoints,
     point_size: pointSize, bar_width: barWidth, theme, significance_level: sigLevel,
-    hide_ns: hideNs, title, xlabel, ylabel, font_size: fontSize,
+    hide_ns: hideNs, title, xlabel, ylabel, font_size: fontSize, value_label: vl,
     width: plotWidth, height: plotHeight, dpi, export_format: exportFormat, transparent,
     // Only sent when they change the figure, so toggling them elsewhere doesn't re-render.
     ...(layout === "faceted" && sampleLabels ? { sample_labels: true } : {}),
@@ -398,7 +409,7 @@ export function QpcrView() {
   // reference genes, Cp limit or the switch change.
   const leftOut: QpcrExcludedWell[] = analysis && analyzedSel?.boKey === boKey ? analysis.excluded_wells ?? [] : [];
   const cpParams = {
-    run_ids: ds.runIds, gene_order: cpGenes, sample_order: cpSamples, reference_genes: refGenes, cp_limit: cpLimit,
+    run_ids: ds.runIds, gene_order: cpGenes, sample_order: cpSamples, reference_genes: refGenes, cp_limit: cpLimit, value_label: vl, title: rawValuesTitle(vl),
     colors: pick(colors, cpSamples), labels: pick(labels, cpSamples), theme, point_size: pointSize,
     font_size: fontSize, width: plotWidth, height: plotHeight, dpi, export_format: exportFormat, transparent,
     ...(leftOut.length ? { excluded_wells: leftOut.map(({ Run, Well, Gene, Sample, Cp }) => ({ Run, Well, Gene, Sample, Cp })) } : {}),
@@ -435,30 +446,45 @@ export function QpcrView() {
   };
   useEffect(() => { void loadLibrary(); }, []);
 
-  const importFiles = async (fs: File[]) => {
-    setImporting(true);
+  const importFiles = async (dropped: File[]) => {
     setErr(null);
     setImportNote(null);
+    // The same name as both a LightCycler .txt and a QuantStudio .eds: leave that
+    // run out (the engine would refuse it too) and say why.
+    const clash = dropProblems(dropped.map((f) => f.name));
+    const clashStems = new Set(clash.length
+      ? dropped.map((f) => classifyQpcrFile(f.name)).filter((c, _, all) =>
+        all.some((o) => o.kind === "lc-qpcr" && o.stem.toLowerCase() === c.stem.toLowerCase())
+        && all.some((o) => o.kind === "qs-eds" && o.stem.toLowerCase() === c.stem.toLowerCase())).map((c) => c.stem.toLowerCase())
+      : []);
+    const fs = dropped.filter((f) => !clashStems.has(classifyQpcrFile(f.name).stem.toLowerCase()));
+    if (!fs.length) { setImportNote({ tone: "warning", text: clash.join(". ") + "." }); return; }
+    setImporting(true);
     try {
       const tickedBefore = new Set(runs.filter((r) => includedIds.has(r.id)).map((r) => r.name));
       const res = await importQpcrRuns(fs);
       // New runs are ticked; a replaced run (new id) keeps the tick state it had.
       adoptLibrary(res, [...res.added, ...res.replaced.filter((n) => tickedBefore.has(n))]);
-      const done = [res.added.length && `Added ${res.added.join(", ")}`, res.replaced.length && `Updated ${res.replaced.join(", ")}`]
-        .filter(Boolean) as string[];
-      const problems = [
-        ...res.unpaired.map((n) => `${n} has no matching ${n.endsWith("_qpcr.txt") ? "plate map" : "qPCR file"}`),
-        ...res.errors,
-      ];
-      if (!done.length && !problems.length) problems.push("No LightCycler pairs found — names must end in _qpcr.txt and _platemap.txt");
-      if (res.replaced.length) problems.push("A run with the same name was already in the library; its wells were replaced");
-      setImportNote({ tone: problems.length ? "warning" : "success", text: [...done, ...problems].join(". ") + "." });
-      if (done.length) setOpen((p) => ({ ...p, analysis: true }));
+      const sum = importSummary({ ...res, errors: [...clash, ...res.errors] });
+      setImportNote(sum);
+      if (res.added.length || res.replaced.length) setOpen((p) => ({ ...p, analysis: true }));
     } catch (e) {
       setErr({ step: "data", msg: errMsg(e) });
     } finally {
       setImporting(false);
     }
+  };
+
+  /** After omitting wells or re-analysing a run on the QC view: the run has a
+   *  new id under the same name, so it is re-ticked by name (analyses that used
+   *  it become stale through the changed run ids). */
+  const adoptChangedRun = (lib: QpcrLibrary, names: string[]) => adoptLibrary(lib, names);
+
+  /** Open a QuantStudio run's analysis settings (on the QC curves tab). */
+  const openRunSettings = (r: QpcrLibraryRun) => {
+    if (!includedIds.has(r.id)) toggleRun(r.id);
+    setCanvasTab("qc");
+    setSettingsReq((p) => ({ runId: r.id, n: (p?.n ?? 0) + 1 }));
   };
 
   const removeRun = async (id: number) => {
@@ -678,6 +704,11 @@ export function QpcrView() {
     else if (canAnalyze && !analyzing) void runAnalysis();
   };
 
+  // The QC curves tab needs a ticked run with curves.
+  useEffect(() => { if (canvasTab === "qc" && !anyCurves) setCanvasTab("overview"); }, [canvasTab, anyCurves]);
+  // A settings request is for one visit of the tab (re-opening the tab later doesn't re-open the settings).
+  useEffect(() => { if (canvasTab !== "qc") setSettingsReq(null); }, [canvasTab]);
+
   // ── rail sections ─────────────────────────────────────────────────────────
 
   const stepError = (s: Step) =>
@@ -696,12 +727,13 @@ export function QpcrView() {
   // The filter box only exists above 6 runs; ignore a leftover filter below that.
   const filter = runs.length > 6 ? runFilter.trim().toLowerCase() : "";
   const shownRuns = filter ? runs.filter((r) => r.name.toLowerCase().includes(filter)) : runs;
+  // Name the instrument on every imported run once the library holds more than one kind.
+  const mixedInstruments = new Set(runs.filter((r) => r.source !== "manual").map((r) => instrumentLabel(r))).size > 1;
 
   const dataSection = (
     <RailSection step={1} title="Data" summary={dataSummary} done={ds.runs.length > 0}
       expanded={open.data} onToggle={toggle("data")}>
-      <FileDropZone accept=".txt" onFiles={importFiles} title="Add runs to the library"
-        hint="Drop *_qpcr.txt + *_platemap.txt pairs — or click to browse" />
+      <FileDropZone accept={QPCR_ACCEPT} onFiles={importFiles} title="Add runs to the library" hint={QPCR_DROP_HINT} />
       <Button fullWidth size="small" startIcon={<GridOnIcon />} onClick={openManual} sx={{ mt: 0.75 }}>
         Enter a plate manually
       </Button>
@@ -741,12 +773,30 @@ export function QpcrView() {
             <Box sx={{ minWidth: 0, flexGrow: 1, cursor: "pointer", py: 0.25 }} onClick={() => toggleRun(r.id)}>
               <Stack direction="row" spacing={0.75} alignItems="center">
                 <Typography variant="body2" noWrap>{r.name}</Typography>
-                {r.source === "manual" && <Chip size="small" variant="outlined" label="manual" sx={{ height: 17, fontSize: 10 }} />}
+                {r.source === "manual" ? <Chip size="small" variant="outlined" label="manual" sx={{ height: 17, fontSize: 10 }} />
+                  : (r.has_curves || mixedInstruments) && (
+                    <Chip size="small" variant="outlined" label={instrumentLabel(r)} sx={{ height: 17, fontSize: 10 }} />
+                  )}
+                {!!r.n_flagged && (
+                  <Tooltip title={`${r.n_flagged} well${r.n_flagged > 1 ? "s" : ""} with QC flags — see the QC curves tab`}>
+                    <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, color: "warning.main", fontSize: 11, flexShrink: 0 }}>
+                      <Box component="span" sx={{ width: 7, height: 7, borderRadius: "50%", bgcolor: "warning.main" }} />
+                      {r.n_flagged}
+                    </Box>
+                  </Tooltip>
+                )}
               </Stack>
               <Typography variant="caption" color="text.secondary" noWrap component="div">
-                {r.n_wells} wells · {r.genes.length} genes · {r.samples.length} samples
+                {r.n_wells} wells · {r.genes.length} genes · {r.samples.length} samples{r.n_omitted ? ` · ${r.n_omitted} omitted` : ""}
               </Typography>
             </Box>
+            {r.has_curves && confirmDelete !== r.id && (
+              <Tooltip title="Analysis settings (threshold, baseline)">
+                <IconButton size="small" aria-label={`Analysis settings for ${r.name}`} onClick={() => openRunSettings(r)}>
+                  <TuneIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
+            )}
             {confirmDelete === r.id ? (
               <>
                 <Button size="small" color="error" onClick={() => removeRun(r.id)} sx={{ minWidth: 0, px: 0.75 }}>Remove</Button>
@@ -763,15 +813,15 @@ export function QpcrView() {
         ))}
       </Stack>
 
-      <RailHeading>Cp limit</RailHeading>
+      <RailHeading>{vl} limit</RailHeading>
       <Stack direction="row" spacing={1} alignItems="center">
-        <NumberField size="small" label="Cp limit" value={cpLimit} onCommit={setCpLimit} min={10} max={45} step={0.5} sx={{ width: 96 }} />
+        <NumberField size="small" label={`${vl} limit`} value={cpLimit} onCommit={setCpLimit} min={10} max={45} step={0.5} sx={{ width: 96 }} />
         <FormControlLabel sx={{ mr: 0 }}
           control={<Switch size="small" checked={excludeHigh} onChange={(e) => setExcludeHigh(e.target.checked)} />}
           label={<Typography variant="body2">Exclude wells at or above it</Typography>} />
       </Stack>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-        Wells at or above the limit (and undetermined wells) count as not detected. The Cp values graph marks it with a dotted line.
+        Wells at or above the limit (and undetermined wells) count as not detected. The {vl} values graph marks it with a dotted line.
       </Typography>
       {libraryPath && (
         <Typography variant="caption" color="text.disabled" component="div" sx={{ mt: 1, wordBreak: "break-all" }}>
@@ -789,7 +839,7 @@ export function QpcrView() {
   const geneOption = (props: HTMLAttributes<HTMLLIElement> & { key?: Key }, g: string) => {
     const low = lowCp.get(g);
     return <OptionRow props={props} label={g} note={runsOf(ds.geneRuns.get(g))}
-      warn={low ? `≥ Cp ${cpLimit} in ${low.length}` : undefined} />;
+      warn={low ? `≥ ${vl} ${cpLimit} in ${low.length}` : undefined} />;
   };
   const sampleOption = (props: HTMLAttributes<HTMLLIElement> & { key?: Key }, s: string) =>
     <OptionRow props={props} label={s} note={runsOf(ds.sampleRuns.get(s))} />;
@@ -831,7 +881,7 @@ export function QpcrView() {
             onAll={() => setTargetGenes(genes.filter((g) => !refGenes.includes(g)))} />
           {lowTargets.length > 0 && (
             <Typography variant="caption" color="warning.main" component="div">
-              {lowTargets.join(", ")} {lowTargets.length > 1 ? "are" : "is"} at or above Cp {cpLimit} in some samples — see Cp values.
+              {lowTargets.join(", ")} {lowTargets.length > 1 ? "are" : "is"} at or above {vl} {cpLimit} in some samples — see {vl} values.
             </Typography>
           )}
         </Box>
@@ -878,7 +928,7 @@ export function QpcrView() {
         {method === "auto" ? "Welch t-test for two groups, ANOVA + Tukey HSD for three or more."
           : method === "ttest" ? "Welch t-test of each sample against the control."
           : "One-way ANOVA with Tukey HSD post-hoc comparisons."}
-        {excludeHigh ? ` Wells at or above Cp ${cpLimit} are excluded.` : ""}
+        {excludeHigh ? ` Wells at or above ${vl} ${cpLimit} are excluded.` : ""}
       </Typography>
 
       <Button fullWidth variant="contained" sx={{ mt: 2 }} disabled={!canAnalyze || analyzing} onClick={runAnalysis}
@@ -905,7 +955,7 @@ export function QpcrView() {
               {showLeftOut ? "Hide wells" : "Show wells"}
             </Button>
           )}
-          {showLeftOut && <LeftOutTable rows={analysis.excluded_wells ?? []} />}
+          {showLeftOut && <LeftOutTable rows={analysis.excluded_wells ?? []} vl={vl} />}
         </Alert>
       )}
       {analysisWarnings.length > 0 && (
@@ -935,7 +985,7 @@ export function QpcrView() {
         <ToggleButton value="box">Box</ToggleButton>
         <ToggleButton value="dot">Dot</ToggleButton>
       </ToggleButtonGroup>
-      <Tooltip placement="right" title="ΔΔCt normalises each sample to the reference, so a single reference gene sits at ≈ 1 everywhere. Its raw Cp (stability across samples) is on the Cp values tab.">
+      <Tooltip placement="right" title={`ΔΔCt normalises each sample to the reference, so a single reference gene sits at ≈ 1 everywhere. Its raw ${vl} (stability across samples) is on the ${vl} values tab.`}>
         <FormControlLabel sx={{ ml: -0.5, mt: 0.5 }}
           control={<Switch size="small" checked={showRefs} onChange={(e) => setShowRefs(e.target.checked)} />}
           label={<Typography variant="body2">Show reference genes</Typography>} />
@@ -1130,12 +1180,15 @@ export function QpcrView() {
       <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1, minWidth: 260 }}>
           {targetGenes.length ? "Reference and target genes" : "All genes"}, {experimental.length ? "selected samples" : "all samples"},{" "}
-          {ds.runs.length} run{ds.runs.length > 1 ? "s" : ""}. Each dot is a well and each bar the mean; the dotted line is the Cp limit ({cpLimit}).
+          {ds.runs.length} run{ds.runs.length > 1 ? "s" : ""}. Each dot is a well and each bar the mean; the dotted line is the {vl} limit ({cpLimit}).
           {leftOut.length ? ` Hollow grey dots are the ${leftOut.length} wells best of three left out (not in the mean).` : ""}
         </Typography>
         <FormControlLabel sx={{ mr: 0 }}
           control={<Switch size="small" checked={excludeHigh} onChange={(e) => setExcludeHigh(e.target.checked)} />}
-          label={<Typography variant="body2">Exclude wells ≥ Cp {cpLimit} from the analysis</Typography>} />
+          label={<Typography variant="body2">Exclude wells ≥ {vl} {cpLimit} from the analysis</Typography>} />
+        <Tooltip title="Leave single wells out of the analysis (they stay visible, greyed)">
+          <Button size="small" onClick={() => setOmitOpen(true)}>Omit wells…</Button>
+        </Tooltip>
         <Button size="small" startIcon={<RefreshIcon />} disabled={cpPlotting} onClick={() => void renderCp(cpParams, cpKey)}>
           Re-render
         </Button>
@@ -1143,7 +1196,7 @@ export function QpcrView() {
       {lowShown.length > 0 && (
         <Alert severity="warning" sx={{ alignItems: "center" }}>
           <Typography variant="body2" sx={{ mb: 0.75 }}>
-            Not detected (at or above Cp {cpLimit} in half or more of the wells) — remove a target with its ×:
+            Not detected (at or above {vl} {cpLimit} in half or more of the wells) — remove a target with its ×:
           </Typography>
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
             {lowShown.map((g) => (
@@ -1155,7 +1208,7 @@ export function QpcrView() {
         </Alert>
       )}
       {cpPlot ? <FigureView result={cpPlot} busy={cpPlotting} baseName="qpcr_cp" fitHeight="calc(100vh - 230px)" />
-        : <Rendering what="Cp graph" />}
+        : <Rendering what={`${vl} graph`} />}
     </Stack>
   );
 
@@ -1180,19 +1233,26 @@ export function QpcrView() {
 
   const body = canvasTab === "figure" ? figureBody
     : noData ? <CanvasEmpty active={0} />
-      : canvasTab === "overview" ? <QpcrOverview ds={ds} refGenes={refGenes} targetGenes={targetGenes} cpLimit={cpLimit} />
-        : canvasTab === "cp" ? cpBody : resultsBody;
+      : canvasTab === "overview" ? <QpcrOverview ds={ds} refGenes={refGenes} targetGenes={targetGenes} cpLimit={cpLimit} valueWord={vl} />
+        : canvasTab === "cp" ? cpBody
+          : canvasTab === "qc" ? <QpcrQcView runs={ds.runs} onLibrary={adoptChangedRun} settingsRequest={settingsReq} />
+            : resultsBody;
 
   const tabSx = { minHeight: 44 };
+  // Narrow windows (under 1200 px): tabs without icons and no size caption, so
+  // all five tabs fit; scroll arrows appear if they still don't.
+  const tabIconSx = { fontSize: 18, display: { xs: "none", lg: "inline-block" } };
   return (
     <>
       <Workspace rail={<>{dataSection}{analysisSection}{figureSection}</>} railFooter={railFooter} onKeyDown={onKeyDown}>
         <Box sx={{ display: "flex", alignItems: "center", px: 2, borderBottom: 1, borderColor: "divider", flexShrink: 0, minHeight: 44 }}>
-          <Tabs value={canvasTab} onChange={(_, v) => setCanvasTab(v)} variant="scrollable" scrollButtons={false} sx={tabSx}>
-            <Tab value="overview" label="Overview" disabled={noData} icon={<GridViewIcon sx={{ fontSize: 18 }} />} iconPosition="start" sx={tabSx} />
-            <Tab value="cp" label="Cp values" disabled={noData} icon={<ScatterPlotIcon sx={{ fontSize: 18 }} />} iconPosition="start" sx={tabSx} />
-            <Tab value="figure" label="Fold change" icon={<InsertChartOutlinedIcon sx={{ fontSize: 18 }} />} iconPosition="start" sx={tabSx} />
-            <Tab value="results" label="Results" disabled={!analysis} icon={<TableChartIcon sx={{ fontSize: 18 }} />} iconPosition="start" sx={tabSx} />
+          <Tabs value={canvasTab} onChange={(_, v) => setCanvasTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
+            sx={{ ...tabSx, minWidth: 0, flexShrink: 1, "& .MuiTabs-scrollButtons.Mui-disabled": { opacity: 0.3 } }}>
+            <Tab value="overview" label="Overview" disabled={noData} icon={<GridViewIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
+            <Tab value="cp" label={`${vl} values`} disabled={noData} icon={<ScatterPlotIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
+            <Tab value="qc" label="QC curves" disabled={!anyCurves} icon={<ShowChartIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
+            <Tab value="figure" label="Fold change" icon={<InsertChartOutlinedIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
+            <Tab value="results" label="Results" disabled={!analysis} icon={<TableChartIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
           </Tabs>
           <Box sx={{ flexGrow: 1 }} />
           {(canvasTab === "figure" ? plotting : canvasTab === "cp" && cpPlotting) ? (
@@ -1201,13 +1261,26 @@ export function QpcrView() {
               <Typography variant="caption" color="text.secondary">Rendering…</Typography>
             </Stack>
           ) : (canvasTab === "figure" ? plot?.success : canvasTab === "cp" && cpPlot?.success) ? (
-            <Typography variant="caption" color="text.secondary" noWrap>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: { xs: "none", lg: "block" }, flexShrink: 0, pl: 1 }}>
               {plotWidth} × {plotHeight} px · {dpi} dpi · {exportFormat.toUpperCase()}
             </Typography>
           ) : null}
         </Box>
         <Box sx={{ p: 2, flexGrow: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>{body}</Box>
       </Workspace>
+
+      <Dialog open={omitOpen} onClose={() => setOmitOpen(false)} fullWidth maxWidth="lg">
+        <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 2, pr: 1 }}>
+          Omit wells
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+            Omitted wells are left out of the analysis and best of three, and stay on the plate greyed. Re-run the analysis afterwards.
+          </Typography>
+          <IconButton aria-label="Close" onClick={() => setOmitOpen(false)}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent dividers>
+          {omitOpen && <QpcrQcView runs={ds.runs} mode="wells" onLibrary={adoptChangedRun} />}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={manualOpen} onClose={() => setManualOpen(false)} fullWidth maxWidth="xl">
         <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 2, pr: 1 }}>

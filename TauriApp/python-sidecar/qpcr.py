@@ -1,13 +1,20 @@
 """qPCR ΔΔCt analysis.
 
-Ported from the standalone Streamlit qPCR app: parse paired LightCycler
-`*_qpcr.txt` (Cp per well) + `*_platemap.txt` (well -> Gene + Sample), compute
-ΔΔCt fold-change, run t-test or ANOVA+Tukey, and render a ggplot2 chart with
-error bars + significance brackets. The default layout puts all genes on a
-single graph (genes on the x-axis, bars/violins dodged by sample); a faceted
-(one panel per gene) layout is also available. Bracket geometry — including the
-dodged x-positions for the grouped layout — is computed here so the R template
-stays purely presentational.
+Ported from the standalone Streamlit qPCR app: parse paired run files with a
+`*_platemap.txt` (well -> Gene + Sample), compute ΔΔCt fold-change, run t-test
+or ANOVA+Tukey, and render a ggplot2 chart with error bars + significance
+brackets. Run files are LightCycler `*_qpcr.txt` exports (Cp per well) or
+Thermo QuantStudio `*_qpcr.eds` / `*.eds` run files (raw curves; Ct and melt
+Tm are calculated here by qpcr_ct, unless the file carries the QuantStudio
+software's own results). Every run is kept in the run library
+(qpcr_library); wells can be omitted from analysis per run.
+
+The default layout puts all genes on a single graph (genes on the x-axis,
+bars/violins dodged by sample); a faceted (one panel per gene) layout is also
+available. Bracket geometry — including the dodged x-positions for the
+grouped layout — is computed here so the R template stays purely
+presentational. Internal keys and CSV columns are Cp / dCp / ddCp whatever the
+instrument calls them; figures take a `value_label` ("Cp", "Ct" or "Cq").
 """
 
 from __future__ import annotations
@@ -20,12 +27,14 @@ from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from scipy.stats import ttest_ind
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
 
+import qpcr_ct
+import qpcr_eds
 import qpcr_library
 import r_bridge
 
@@ -121,45 +130,85 @@ def _records(df: pd.DataFrame) -> List[dict]:
     return clean.astype(object).where(clean.notna(), None).to_dict("records")
 
 
+_SUFFIXES = (  # lower-cased suffix -> kind; longest first, so "_qpcr.eds" wins over ".eds"
+    ("_platemap.txt", "platemap"),
+    ("_qpcr.txt", "lc"),
+    ("_qpcr.eds", "eds"),
+    (".eds", "eds"),
+)
+
+
+def _classify(name: str):
+    """(kind, stem) for an uploaded file name: kind "platemap" | "lc"
+    (LightCycler _qpcr.txt) | "eds" (QuantStudio _qpcr.eds or .eds) | None.
+    The suffix is matched case-insensitively; the stem keeps its case."""
+    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    low = base.lower()
+    for suf, kind in _SUFFIXES:
+        if low.endswith(suf) and len(base) > len(suf):
+            return kind, base[: -len(suf)]
+    return None, base
+
+
 async def _read_pairs(files: List[UploadFile]):
-    """Group uploaded files into LightCycler pairs by stem. Returns
-    ({stem: (qpcr_bytes, platemap_bytes)}, [unpaired file names], [errors]).
-    A stem given twice in one drop (e.g. same-named files from two folders) is
-    rejected rather than pairing one experiment's Cp with another's plate map."""
-    qpcr_files: Dict[str, bytes] = {}
+    """Group uploaded files into run + plate-map pairs by stem. Returns
+    ({stem: (kind, run_bytes, platemap_bytes)}, [unpaired file names],
+    [errors], {stem: (file name, eds_bytes)} for .eds files without a plate
+    map). kind is "lc" (LightCycler) or "eds" (QuantStudio). A stem given twice
+    in one drop (e.g. same-named files from two folders), or as both a
+    LightCycler and a QuantStudio file, is rejected rather than pairing one
+    experiment's values with another's plate map."""
+    run_files: Dict[str, tuple] = {}
     plate_files: Dict[str, bytes] = {}
     names: Dict[str, str] = {}
-    dupes = set()
+    dupes, mixed = set(), set()
     for f in files:
         data = await f.read()
         name = f.filename or ""
-        stem = _stem(name)
-        if name.endswith("_platemap.txt"):
-            target = plate_files
-        elif name.endswith("_qpcr.txt"):
-            target = qpcr_files
-        else:
+        kind, stem = _classify(name)
+        if kind is None:
             continue
-        if stem in target and target[stem] != data:  # the same file dropped twice is fine
-            dupes.add(stem)
-        target[stem] = data
-        names.setdefault(stem, name)
-    errors = [f"{s}: more than one file with this name in the drop — add them separately" for s in sorted(dupes)]
-    paired = {s: (qpcr_files[s], plate_files[s]) for s in sorted(set(qpcr_files) & set(plate_files)) if s not in dupes}
-    unpaired = sorted(names[s] for s in (set(qpcr_files) ^ set(plate_files)) if s not in dupes)
-    return paired, unpaired, errors
+        if kind == "platemap":
+            if stem in plate_files and plate_files[stem] != data:  # the same file dropped twice is fine
+                dupes.add(stem)
+            plate_files[stem] = data
+            names.setdefault(stem + "\0p", name)
+        else:
+            prev = run_files.get(stem)
+            if prev is not None:
+                if prev[0] != kind:
+                    mixed.add(stem)
+                elif prev[1] != data:
+                    dupes.add(stem)
+            run_files[stem] = (kind, data)
+            names.setdefault(stem + "\0r", name)
+    errors = [f"{s}: more than one file with this name in the drop — add them separately"
+              for s in sorted(dupes - mixed)]
+    errors += [f"{s}: has both a LightCycler _qpcr.txt and a QuantStudio .eds file — add one of them"
+               for s in sorted(mixed)]
+    bad = dupes | mixed
+    paired = {s: (run_files[s][0], run_files[s][1], plate_files[s])
+              for s in sorted(set(run_files) & set(plate_files)) if s not in bad}
+    eds_only = {s: (names[s + "\0r"], run_files[s][1]) for s in sorted(set(run_files) - set(plate_files))
+                if s not in bad and run_files[s][0] == "eds"}
+    unpaired = sorted([names[s + "\0r"] for s in set(run_files) - set(plate_files)
+                       if s not in bad and run_files[s][0] == "lc"]
+                      + [names[s + "\0p"] for s in set(plate_files) - set(run_files) if s not in bad])
+    return paired, unpaired, errors, eds_only
 
 
 def _stem(name: str) -> str:
-    base = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-    return base.replace("_qpcr.txt", "").replace("_platemap.txt", "")
+    return _classify(name)[1]
 
 
 @router.post("/api/qpcr/upload")
 async def upload(files: List[UploadFile] = File(...), drop_high_cp: bool = False):
-    paired, _unpaired, errors = await _read_pairs(files)
+    """Legacy (unused by the app): LightCycler pairs only, nothing stored."""
+    paired, _unpaired, errors, _eds = await _read_pairs(files)
     pairs = []
-    for stem, (qb, pb) in paired.items():
+    for stem, (kind, qb, pb) in paired.items():
+        if kind != "lc":
+            continue
         try:
             df = _parse_pair(qb, pb, drop_high_cp)
             pairs.append({"name": stem, "records": df.to_dict("records"), "n_rows": len(df)})
@@ -189,33 +238,283 @@ def library():
     return _library()
 
 
-def _store_pairs(paired: Dict[str, tuple]):
-    added, replaced, errors = [], [], []
-    for stem, (qb, pb) in paired.items():
+def _norm_well(w) -> Optional[str]:
+    """"a01" / "A1 " -> "A1"; None for anything that isn't a plate position."""
+    m = _WELL_RE.match(str(w)) if w is not None else None
+    return f"{m.group(1).upper()}{int(m.group(2))}" if m else None
+
+
+def _platemap_layout(platemap_bytes: bytes) -> Dict[str, tuple]:
+    """Plate map -> {well ("A1"): (gene, sample)}, read like the LightCycler
+    path does (comment lines skipped, labels kept as text, blank wells
+    dropped), with well names normalised (A01 -> A1)."""
+    ptext = _table_text(platemap_bytes, [_POS, {"gene"}, {"sample"}], "Plate map", "Cell Position, Gene and Sample columns")
+    dl = pd.read_csv(io.StringIO(ptext), sep="\t", dtype=str, keep_default_na=False, na_values=PLATEMAP_BLANKS)
+    dl = _rename_like(_rename_like(_rename_like(dl, _POS, "Pos"), {"gene"}, "Gene"), {"sample"}, "Sample")[["Pos", "Gene", "Sample"]]
+    dl = dl.dropna(subset=["Sample", "Gene"])
+    out: Dict[str, tuple] = {}
+    bad, twice = [], []
+    for pos, gene, sample in dl.itertuples(index=False):
+        gene, sample = str(gene).strip(), str(sample).strip()
+        if not gene or not sample:
+            continue
+        w = _norm_well(pos)
+        if w is None:
+            bad.append(str(pos).strip())
+            continue
+        if w in out:
+            twice.append(w)
+        out[w] = (gene, sample)
+    if bad:
+        raise QpcrFileError(f"Plate map: {', '.join(bad[:5])} {'is' if len(bad) == 1 else 'are'} not a well position.")
+    if twice:
+        raise QpcrFileError(f"Plate map: well {', '.join(sorted(set(twice))[:5])} is listed more than once.")
+    return out
+
+
+def _f32(a):
+    """Round to float32 and back: the analysis sees exactly what is stored,
+    so re-analysing a stored run reproduces the import."""
+    return None if a is None else np.asarray(a, dtype="<f4").astype(float)
+
+
+def _r4(x, nd: int = 4):
+    """Round to `nd` significant figures (curve payloads)."""
+    if x is None:
+        return None
+    a = np.asarray(x, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mag = np.where(a == 0, 0, np.floor(np.log10(np.abs(a))))
+    mag = np.nan_to_num(mag)
+    scale = 10.0 ** (nd - 1 - mag)
+    out = np.round(a * scale) / scale
+    return [None if not math.isfinite(v) else float(v) for v in out]
+
+
+def _qs_analyse(curves: dict, layout: Dict[str, tuple], settings, omitted, vendor_ct: Optional[Dict[str, Optional[float]]],
+                ct_source: str, meta_base: dict, curves_by_well: Dict[str, dict]):
+    """Analyse a QuantStudio run and build what the library stores: (wells
+    DataFrame, QsPayload, summary {n_nd, n_flag, n_vendor_missing})."""
+    results, genes = qpcr_ct.analyse_run(curves, layout, settings, omitted=omitted)
+    om = set(omitted or ())
+    rows, qc = [], {}
+    n_vendor_missing = 0
+    for r in results:
+        if ct_source == "vendor":
+            if vendor_ct is not None and r.well in vendor_ct:
+                cp = vendor_ct[r.well]
+            else:
+                cp = None
+                n_vendor_missing += 1
+        else:
+            cp = r.ct
+        rows.append({"Well": r.well, "Sample": r.sample, "Gene": r.gene, "Cp": np.nan if cp is None else float(cp)})
+        qc[r.well] = {"ct_raw": r.ct_raw, "amp_status": r.amp_status, "bl_start": r.baseline[0], "bl_end": r.baseline[1],
+                      "bl_slope": r.bl_slope, "bl_intercept": r.bl_intercept, "sigma": r.sigma,
+                      "tm": [[round(t, 3), round(rel, 4)] for t, rel in zip(r.tm, r.tm_rel)],
+                      "rox_median": r.rox_median, "flags": r.flags,
+                      "vendor_ct": (vendor_ct or {}).get(r.well)}
+    meta = dict(meta_base)
+    meta.update({"ct_source": ct_source, "algo_version": qpcr_ct.ALGO_VERSION, "settings": settings.to_json(),
+                 "gene_results": [{"gene": g.gene, "threshold": g.threshold, "threshold_mode": g.threshold_mode,
+                                   "exp_lo": g.exp_lo, "exp_hi": g.exp_hi, "n_amp": g.n_amp, "tm_ref": g.tm_ref,
+                                   "flags": g.flags, "baseline_mode": g.baseline_mode,
+                                   "threshold_auto": g.threshold_auto} for g in genes]})
+    wells_df = pd.DataFrame(rows, columns=["Well", "Sample", "Gene", "Cp"])
+    payload = qpcr_library.QsPayload(meta=meta, qc=qc, curves={w: curves_by_well[w] for w in qc})
+    summary = {"n_nd": int(sum(1 for r in rows if r["Well"] not in om and pd.isna(r["Cp"]))),
+               "n_flag": int(sum(1 for w, q in qc.items() if w not in om and q["flags"])),
+               "n_vendor_missing": n_vendor_missing}
+    return wells_df, payload, summary
+
+
+def _stack(names: List[str], by_well: Dict[str, dict], key: str):
+    arrs = [by_well[w].get(key) for w in names]
+    if not arrs or any(a is None for a in arrs):
+        return None
+    if len({a.size for a in arrs}) != 1:
+        return None
+    return np.vstack(arrs)
+
+
+def _qs_stored(run_id: int):
+    """A stored QuantStudio run, ready to re-analyse: (run, meta, wells,
+    curves dict, layout, curves_by_well, vendor_ct). HTTP errors if it is gone
+    or isn't a QuantStudio run."""
+    run = qpcr_library.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
+    meta = qpcr_library.get_meta(run_id)
+    if run["source"] != "quantstudio" or meta is None:
+        raise HTTPException(status_code=400, detail="Only QuantStudio runs have analysis settings.")
+    wells = qpcr_library.load_wells(run_id)
+    by_well = qpcr_library.load_curves(run_id)
+    names = [w["well"] for w in wells if w["well"] in by_well]
+    layout = {w["well"]: (w["gene"], w["sample"]) for w in wells if w["well"] in by_well}
+    if not names:
+        raise HTTPException(status_code=400, detail="This run has no stored curves — import the .eds file again.")
+    curves = {"wells": names, "amp_reporter": _stack(names, by_well, "amp_reporter"),
+              "amp_passive": _stack(names, by_well, "amp_passive"),
+              "melt_temp": _stack(names, by_well, "melt_temp") if meta.get("has_melt") else None,
+              "melt_reporter": _stack(names, by_well, "melt_reporter") if meta.get("has_melt") else None}
+    if curves["amp_reporter"] is None:
+        raise HTTPException(status_code=400, detail="This run's stored curves are damaged — import the .eds file again.")
+    qc = qpcr_library.load_qc(run_id)
+    vendor_ct = {w: q.get("vendor_ct") for w, q in qc.items()} if meta.get("ct_source") == "vendor" else None
+    return run, meta, wells, curves, layout, by_well, vendor_ct
+
+
+def _meta_base(meta: dict) -> dict:
+    return {k: meta.get(k) for k in ("instrument", "file_kind", "value_label", "n_cycles", "plate_rows", "plate_cols",
+                                     "has_melt", "file_settings", "run_info")}
+
+
+def _import_eds(stem: str, data: bytes, platemap: Optional[bytes], existing: Optional[dict], notes: List[str],
+                run: Optional[qpcr_eds.EdsRun] = None) -> bool:
+    """Read (unless `run` is given), analyse and store one QuantStudio run.
+    Returns True if it replaced a run of the same name. Raises
+    QpcrFileError / EdsError."""
+    if run is None:
+        run = qpcr_eds.read_eds(data)
+    if platemap is not None:
+        layout = _platemap_layout(platemap)
+    else:
+        layout = dict(run.setup_map)
+        notes.append(f"{stem}: no plate map — gene and sample names were taken from the .eds file.")
+    on_plate = set(run.wells)
+    unknown = [w for w in layout if w not in on_plate]
+    if unknown:
+        raise QpcrFileError(f"the plate map names wells that aren't on this {run.rows * run.cols}-well plate "
+                            f"({', '.join(unknown[:5])}{'…' if len(unknown) > 5 else ''})")
+    names = [w for w in run.wells if w in layout]
+    if not names:
+        raise QpcrFileError("no wells matched the plate map")
+    idx = [run.wells.index(w) for w in names]
+    has_melt = run.melt_temp is not None and run.melt_reporter is not None and run.melt_temp.shape[1] > 0
+    by_well = {}
+    for w, i in zip(names, idx):
+        by_well[w] = {"amp_reporter": _f32(run.amp_reporter[i]),
+                      "amp_passive": _f32(run.amp_passive[i]) if run.amp_passive is not None else None,
+                      "melt_temp": _f32(run.melt_temp[i]) if has_melt else None,
+                      "melt_reporter": _f32(run.melt_reporter[i]) if has_melt else None}
+    curves = {"wells": names, "amp_reporter": _stack(names, by_well, "amp_reporter"),
+              "amp_passive": _stack(names, by_well, "amp_passive"),
+              "melt_temp": _stack(names, by_well, "melt_temp") if has_melt else None,
+              "melt_reporter": _stack(names, by_well, "melt_reporter") if has_melt else None}
+
+    settings, omitted = None, set()
+    if existing is not None:
+        if existing["source"] == "quantstudio":
+            prev = qpcr_library.get_meta(existing["id"])
+            if prev:
+                try:
+                    ps = qpcr_ct.CtSettings.from_json(prev.get("settings"))
+                    if ps.to_json() != qpcr_ct.default_settings(prev.get("file_settings")).to_json():
+                        settings = ps
+                        notes.append(f"{stem}: kept your analysis settings from the previous import.")
+                except ValueError:
+                    settings = None
+        elif existing["source"] == "lightcycler":
+            notes.append(f"{stem}: replaced the LightCycler run of the same name with QuantStudio data.")
+        kept = {w["key"] for w in qpcr_library.load_wells(existing["id"]) if w["omitted"]} & set(names)
+        if kept:
+            omitted |= kept
+            notes.append(f"{stem}: kept {len(kept)} omitted well{'s' if len(kept) != 1 else ''} from the previous import.")
+    in_file = set(run.file_settings.get("omitted_in_file") or []) & set(names) - omitted
+    if in_file:
+        omitted |= in_file
+        notes.append(f"{stem}: {len(in_file)} well{'s' if len(in_file) != 1 else ''} marked as omitted in the "
+                     f"QuantStudio file {'are' if len(in_file) != 1 else 'is'} omitted here too.")
+    if settings is None:
+        settings = qpcr_ct.default_settings(run.file_settings)
+
+    vendor_ct = None
+    ct_source = "computed"
+    if run.vendor:
+        vendor_ct = {w: v.get("ct") for w, v in run.vendor.items() if w in layout}
+        if vendor_ct:
+            ct_source = "vendor"
+        else:
+            vendor_ct = None
+    meta_base = {"instrument": run.instrument, "file_kind": "eds-" + run.dialect, "value_label": "Ct",
+                 "n_cycles": run.n_cycles, "plate_rows": run.rows, "plate_cols": run.cols, "has_melt": has_melt,
+                 "file_settings": run.file_settings, "run_info": run.run_info}
+    wells_df, payload, summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct, ct_source, meta_base, by_well)
+    replaced, _new_id = qpcr_library.save_run_id(stem, "quantstudio", wells_df, qs=payload, omitted=omitted)
+    if ct_source == "vendor":
+        msg = (f"{stem}: Ct taken from the QuantStudio analysis saved in the file; the app's own calculation is "
+               f"kept for checking. {summ['n_nd']} undetermined, {summ['n_flag']} wells flagged — see QC curves.")
+        if summ["n_vendor_missing"]:
+            msg += f" {summ['n_vendor_missing']} wells have no QuantStudio result and are undetermined."
+    else:
+        why = (f"the QuantStudio results in the file couldn't be read ({run.vendor_error})" if run.vendor_error
+               else "the file has no QuantStudio analysis results")
+        msg = (f"{stem}: Ct calculated by the app ({why}); {summ['n_nd']} undetermined, "
+               f"{summ['n_flag']} wells flagged — see QC curves.")
+    notes.append(msg)
+    for w in run.warnings:
+        notes.append(f"{stem}: {w}.")
+    return replaced
+
+
+def _store_pairs(paired: Dict[str, tuple], eds_only: Optional[Dict[str, tuple]] = None):
+    """Store each pair (and each .eds that names its own genes and samples).
+    Returns (added, replaced, errors, notes, unpaired file names)."""
+    added, replaced, errors, notes, unpaired = [], [], [], [], []
+    jobs = [(stem, kind, qb, pb) for stem, (kind, qb, pb) in paired.items()]
+    jobs += [(stem, "eds", qb, None) for stem, (_name, qb) in (eds_only or {}).items()]
+    for stem, kind, qb, pb in sorted(jobs, key=lambda j: j[0]):
+        pre = None
+        if kind == "eds" and pb is None:
+            # No plate map: usable only if the .eds itself names genes and samples.
+            try:
+                pre = qpcr_eds.read_eds(qb)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{stem}: {e}")
+                continue
+            if pre.placeholder_setup or not pre.setup_map:
+                unpaired.append(eds_only[stem][0])
+                continue
         existing = qpcr_library.find_run(stem)
-        if existing and existing["source"] != "lightcycler":
+        if existing and existing["source"] == "manual":
             errors.append(f"{stem}: a manually entered plate already has this name — rename or remove it first")
             continue
         try:
-            wells = _parse_pair_wells(qb, pb)
-            if wells.empty:
-                errors.append(f"{stem}: no wells matched the plate map")
-                continue
-            (replaced if qpcr_library.save_run(stem, "lightcycler", wells) else added).append(stem)
+            if kind == "eds":
+                rep = _import_eds(stem, qb, pb, existing, notes, run=pre)
+            else:
+                wells = _parse_pair_wells(qb, pb)
+                if wells.empty:
+                    errors.append(f"{stem}: no wells matched the plate map")
+                    continue
+                omitted = set()
+                if existing:
+                    keys = {qpcr_library.well_key(None if pd.isna(w) else str(w), i)
+                            for i, w in enumerate(wells["Well"], start=1)}
+                    omitted = {w["key"] for w in qpcr_library.load_wells(existing["id"]) if w["omitted"]} & keys
+                    if existing["source"] == "quantstudio":
+                        notes.append(f"{stem}: replaced the QuantStudio run of the same name with LightCycler data.")
+                    if omitted:
+                        notes.append(f"{stem}: kept {len(omitted)} omitted well{'s' if len(omitted) != 1 else ''} "
+                                     f"from the previous import.")
+                rep = qpcr_library.save_run(stem, "lightcycler", wells, omitted=omitted)
+            (replaced if rep else added).append(stem)
         except Exception as e:  # noqa: BLE001
             errors.append(f"{stem}: {e}")
-    return added, replaced, errors
+    return added, replaced, errors, notes, unpaired
 
 
 @router.post("/api/qpcr/library/import")
 async def library_import(files: List[UploadFile] = File(...)):
-    """Parse LightCycler pairs and store them (same run name replaces)."""
-    paired, unpaired, errors = await _read_pairs(files)
+    """Parse LightCycler / QuantStudio run files with their plate maps and
+    store them (same run name replaces)."""
+    paired, unpaired, errors, eds_only = await _read_pairs(files)
     # Parsing + SQLite writes are blocking; keep them off the event loop so a
     # slow or locked database can't stall /api/health or other requests.
-    added, replaced, store_errors = await run_in_threadpool(_store_pairs, paired)
+    added, replaced, store_errors, notes, more_unpaired = await run_in_threadpool(_store_pairs, paired, eds_only)
     lib = await run_in_threadpool(_library)
-    return {"added": added, "replaced": replaced, "unpaired": unpaired, "errors": errors + store_errors, **lib}
+    return {"added": added, "replaced": replaced, "unpaired": sorted(unpaired + more_unpaired),
+            "errors": errors + store_errors, "notes": notes, **lib}
 
 
 class ManualRunRequest(BaseModel):
@@ -238,16 +537,22 @@ def library_manual(body: ManualRunRequest):
     if "Well" not in df.columns:
         df["Well"] = None
     df["Cp"] = pd.to_numeric(df["Cp"], errors="coerce")
-    replaced = qpcr_library.save_run(name, "manual", df)
+    # Keep wells the user omitted on the saved plate (by well name) when the
+    # plate is saved again.
+    old = (body.replaces or "").strip()
+    prev = qpcr_library.find_run(old) if old and old != name else None
+    omitted = set()
+    for src in (existing, prev if prev and prev["source"] == "manual" else None):
+        if src:
+            omitted |= {w["well"] for w in qpcr_library.load_wells(src["id"]) if w["omitted"] and w["well"]}
+    names = {str(w) for w in df["Well"] if w is not None and not (isinstance(w, float) and math.isnan(w))}
+    replaced = qpcr_library.save_run(name, "manual", df, omitted=omitted & names)
     # Saved under a new name: that's a rename — drop the old copy so the plate
     # isn't in the library (and ticked) twice.
     renamed_from = None
-    old = (body.replaces or "").strip()
-    if old and old != name:
-        prev = qpcr_library.find_run(old)
-        if prev and prev["source"] == "manual":
-            qpcr_library.delete_run(prev["id"])
-            renamed_from = old
+    if prev and prev["source"] == "manual":
+        qpcr_library.delete_run(prev["id"])
+        renamed_from = old
     return {"replaced": replaced, "renamed_from": renamed_from, **_library()}
 
 
@@ -259,6 +564,238 @@ class DeleteRunRequest(BaseModel):
 def library_delete(body: DeleteRunRequest):
     qpcr_library.delete_run(body.run_id)
     return _library()
+
+
+# ── QC: curves, analysis settings, omitted wells ────────────────────────────
+
+def _plate_dims(wells: List[str]):
+    """(rows, cols) of the smallest standard plate holding these wells."""
+    rmax = cmax = 0
+    for w in wells:
+        m = _WELL_RE.match(str(w)) if w else None
+        if not m or len(m.group(1)) != 1:
+            continue
+        rmax = max(rmax, ord(m.group(1).upper()) - 64)
+        cmax = max(cmax, int(m.group(2)))
+    for r, c in ((8, 12), (16, 24)):
+        if 0 < rmax <= r and 0 < cmax <= c:
+            return r, c
+    return None, None
+
+
+def _highsd(wells: List[dict]) -> set:
+    """Keys of the (not omitted) wells whose gene x sample replicates have an
+    SD above qpcr_ct.HIGHSD."""
+    groups: Dict[tuple, list] = {}
+    for w in wells:
+        if not w["omitted"] and w["cp"] is not None and math.isfinite(w["cp"]):
+            groups.setdefault((w["gene"], w["sample"]), []).append(w)
+    out = set()
+    for ws in groups.values():
+        if len(ws) >= 2 and float(np.std([w["cp"] for w in ws], ddof=1)) > qpcr_ct.HIGHSD:
+            out |= {w["key"] for w in ws}
+    return out
+
+
+def _qc_payload(run: dict, meta: Optional[dict], wells: List[dict], qc: Dict[str, dict]) -> dict:
+    """The /qc answer from stored (or freshly computed) rows."""
+    hs = _highsd(wells)
+    out_wells = []
+    for w in wells:
+        q = qc.get(w["well"]) if meta else None
+        out_wells.append({
+            "well": w["key"], "gene": w["gene"], "sample": w["sample"], "ct": w["cp"],
+            "ct_raw": q.get("ct_raw") if q else None,
+            "amp_status": q.get("amp_status") if q else None,
+            "baseline": [q["bl_start"], q["bl_end"]] if q and q.get("bl_start") is not None else None,
+            "tm": q.get("tm") or [] if q else [],
+            "flags": q.get("flags") or [] if q else [],
+            "omitted": bool(w["omitted"]), "highsd": w["key"] in hs})
+    if meta:
+        rows, cols = meta.get("plate_rows"), meta.get("plate_cols")
+        run_out = {"id": run["id"], "name": run["name"], "instrument": "QuantStudio",
+                   "value_label": meta.get("value_label") or "Ct", "n_cycles": meta.get("n_cycles"),
+                   "plate_rows": rows, "plate_cols": cols, "has_melt": bool(meta.get("has_melt")),
+                   "ct_source": meta.get("ct_source"), "algo_version": meta.get("algo_version"), "has_curves": True}
+        genes = [{k: g.get(k) for k in ("gene", "threshold", "threshold_mode", "exp_lo", "exp_hi", "n_amp", "tm_ref",
+                                        "flags", "baseline_mode", "threshold_auto")}
+                 for g in meta.get("gene_results") or []]
+        return {"run": run_out, "file_settings": meta.get("file_settings") or {},
+                "settings": meta.get("settings") or qpcr_ct.CtSettings().to_json(), "genes": genes, "wells": out_wells}
+    rows, cols = _plate_dims([w["well"] for w in wells])
+    run_out = {"id": run["id"], "name": run["name"],
+               "instrument": qpcr_library.INSTRUMENT_LABEL.get(run["source"], "LightCycler"), "value_label": "Cp",
+               "n_cycles": None, "plate_rows": rows, "plate_cols": cols, "has_melt": False, "ct_source": None,
+               "algo_version": None, "has_curves": False}
+    return {"run": run_out, "file_settings": {}, "settings": qpcr_ct.CtSettings().to_json(), "genes": [],
+            "wells": out_wells}
+
+
+class RunIdRequest(BaseModel):
+    run_id: int
+
+
+def _qc(run_id: int) -> dict:
+    run = qpcr_library.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
+    meta = qpcr_library.get_meta(run_id) if run["source"] == "quantstudio" else None
+    wells = qpcr_library.load_wells(run_id)
+    qc = qpcr_library.load_qc(run_id) if meta else {}
+    return _qc_payload(run, meta, wells, qc)
+
+
+@router.post("/api/qpcr/library/qc")
+async def library_qc(body: RunIdRequest):
+    """Per-well QC for one run: Ct, raw crossing, amplification call,
+    baseline, melt peaks, flags, omitted, HIGHSD; per-gene thresholds; the
+    file's and the applied analysis settings. Runs without curves
+    (LightCycler, manual) get their wells with values only."""
+    return await run_in_threadpool(_qc, body.run_id)
+
+
+class CurvesRequest(BaseModel):
+    run_id: int
+    genes: Optional[List[str]] = None
+    wells: Optional[List[str]] = None
+    kind: str = "both"              # amp | melt | both
+
+
+def _curves(body: CurvesRequest) -> dict:
+    run = qpcr_library.get_run(body.run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
+    meta = qpcr_library.get_meta(body.run_id) if run["source"] == "quantstudio" else None
+    if meta is None:
+        return {"cycles": [], "amp": [], "thresholds": {}, "melt": []}
+    kind = body.kind if body.kind in ("amp", "melt", "both") else "both"
+    wells = qpcr_library.load_wells(body.run_id)
+    genes = set(body.genes) if body.genes else None
+    want = {_norm_well(w) or str(w) for w in body.wells} if body.wells else None
+    sel = [w for w in wells if w["well"] and (genes is None or w["gene"] in genes) and (want is None or w["well"] in want)]
+    names = [w["well"] for w in sel]
+    gene_of = {w["well"]: w["gene"] for w in sel}
+    by_well = qpcr_library.load_curves(body.run_id, names)
+    qc = qpcr_library.load_qc(body.run_id)
+    try:
+        settings = qpcr_ct.CtSettings.from_json(meta.get("settings"))
+    except ValueError:
+        settings = qpcr_ct.CtSettings()
+    n = int(meta.get("n_cycles") or 0)
+    thresholds = {g["gene"]: g["threshold"] for g in meta.get("gene_results") or []
+                  if g.get("threshold") is not None and g["gene"] in set(gene_of.values())}
+    amp, melt = [], []
+    for w in names:
+        cv = by_well.get(w)
+        if cv is None:
+            continue
+        q = qc.get(w) or {}
+        if kind in ("amp", "both") and cv.get("amp_reporter") is not None:
+            y, d = qpcr_ct.drn_curve(cv["amp_reporter"], cv.get("amp_passive"), q.get("bl_slope") or 0.0,
+                                     q.get("bl_intercept") or 0.0, settings.for_gene(gene_of[w]).smoothing)
+            amp.append({"well": w, "rn": _r4(y), "drn": _r4(d)})
+            n = n or len(y)
+        if kind in ("melt", "both") and meta.get("has_melt") and cv.get("melt_temp") is not None:
+            norm = max(q.get("rox_median") or 1.0, 1.0)
+            t, f, d = qpcr_ct.melt_derivative(cv["melt_temp"], cv["melt_reporter"] / norm)
+            melt.append({"well": w, "t": [round(float(v), 2) for v in t], "f": _r4(f), "d": _r4(d)})
+    return {"cycles": list(range(1, n + 1)), "amp": amp, "thresholds": thresholds, "melt": melt}
+
+
+@router.post("/api/qpcr/library/curves")
+async def library_curves(body: CurvesRequest):
+    """Amplification (Rn, ΔRn from the stored baseline) and melt (F and
+    -dF/dT on a 0.1 °C grid) curves for some wells or genes of one
+    QuantStudio run. Empty for runs without curves."""
+    return await run_in_threadpool(_curves, body)
+
+
+class ReanalyseRequest(BaseModel):
+    run_id: int
+    settings: dict = {}
+    dry_run: bool = False
+
+
+def _reanalyse(body: ReanalyseRequest) -> dict:
+    run, meta, wells, curves, layout, by_well, vendor_ct = _qs_stored(body.run_id)
+    try:
+        settings = qpcr_ct.CtSettings.from_json(body.settings)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Settings: {e}.")
+    n_cyc = int(meta.get("n_cycles") or 0)
+    for g in [None] + sorted(settings.genes):
+        gs = settings.for_gene(g) if g else settings
+        if n_cyc and gs.baseline_mode == "fixed" and gs.baseline_end > n_cyc:
+            raise HTTPException(status_code=400, detail=f"Settings: the baseline{' for ' + g if g else ''} ends "
+                                                        f"after the last cycle ({n_cyc}).")
+    omitted = {w["well"] for w in wells if w["omitted"]}
+    wells_df, payload, _summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct, meta.get("ct_source") or "computed",
+                                           _meta_base(meta), by_well)
+    if body.dry_run:
+        rows = [{"key": r.Well, "well": r.Well, "sample": r.Sample, "gene": r.Gene,
+                 "cp": None if pd.isna(r.Cp) else float(r.Cp), "omitted": r.Well in omitted}
+                for r in wells_df.itertuples(index=False)]
+        return _qc_payload(run, payload.meta, rows, payload.qc)
+    try:
+        _rep, new_id = qpcr_library.save_run_id(run["name"], "quantstudio", wells_df, qs=payload, omitted=omitted,
+                                                added_at=run["added_at"], expect_id=run["id"])
+    except qpcr_library.RunChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"run_id": new_id, "replaced": [run["name"]], **_library()}
+
+
+@router.post("/api/qpcr/library/reanalyse")
+async def library_reanalyse(body: ReanalyseRequest):
+    """Re-analyse a QuantStudio run from its stored curves with new settings.
+    dry_run: the /qc answer, nothing saved. Otherwise the run is saved under
+    the same name with a NEW id (so analyses of the old one go stale)."""
+    return await run_in_threadpool(_reanalyse, body)
+
+
+class OmitRequest(BaseModel):
+    run_id: int
+    wells: List[str]
+    omitted: bool = True
+
+
+def _omit(body: OmitRequest) -> dict:
+    run = qpcr_library.get_run(body.run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
+    wells = qpcr_library.load_wells(body.run_id)
+    keys = {w["key"] for w in wells}
+    asked = {str(w).strip() for w in body.wells}
+    asked = {(_norm_well(a) if _norm_well(a) in keys else a) for a in asked}
+    if not asked & keys:
+        raise HTTPException(status_code=400, detail="None of those wells are in this run.")
+    omitted = {w["key"] for w in wells if w["omitted"]}
+    omitted = (omitted | (asked & keys)) if body.omitted else (omitted - asked)
+    if run["source"] == "quantstudio" and qpcr_library.get_meta(body.run_id) is not None:
+        run, meta, wells, curves, layout, by_well, vendor_ct = _qs_stored(body.run_id)
+        settings = qpcr_ct.CtSettings.from_json(meta.get("settings"))
+        wells_df, payload, _summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct,
+                                               meta.get("ct_source") or "computed", _meta_base(meta), by_well)
+        qs = payload
+    else:
+        wells_df = pd.DataFrame([{"Well": w["well"], "Sample": w["sample"], "Gene": w["gene"],
+                                  "Cp": np.nan if w["cp"] is None else w["cp"]} for w in wells],
+                                columns=["Well", "Sample", "Gene", "Cp"])
+        qs = None
+    try:
+        _rep, new_id = qpcr_library.save_run_id(run["name"], run["source"], wells_df, qs=qs, omitted=omitted,
+                                                added_at=run["added_at"], expect_id=run["id"])
+    except qpcr_library.RunChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"run_id": new_id, **_library()}
+
+
+@router.post("/api/qpcr/library/omit")
+async def library_omit(body: OmitRequest):
+    """Omit wells from analysis (or bring them back), for any run. Omitted
+    wells stay stored and visible; for QuantStudio runs the run is
+    re-analysed without them (thresholds and reference Tm). Saved under the
+    same name with a NEW id."""
+    return await run_in_threadpool(_omit, body)
 
 
 # ── ΔΔCt analysis + stats ───────────────────────────────────────────────────
@@ -614,6 +1151,7 @@ class PlotRequest(BaseModel):
     dpi: int = 150
     export_format: str = "png"                 # png | tiff (publication export)
     transparent: bool = False                  # transparent background on export
+    value_label: str = "Cp"                    # Cp | Ct | Cq: what the runs call their values (no Cp/Ct text in this figure today)
 
 
 def _resc(s: str) -> str:
@@ -1368,7 +1906,7 @@ class CpPlotRequest(BaseModel):
     theme: str = "prism"
     point_size: float = 1.8
     font_size: int = 14
-    title: str = "Raw Cp values"
+    title: Optional[str] = None               # None (or the old fixed default) -> "Raw <value_label> values"
     width: int = 1200
     height: int = 800
     dpi: int = 150
@@ -1377,6 +1915,12 @@ class CpPlotRequest(BaseModel):
     # Wells best of three left out of the analysis ({Run, Well, Gene, Sample,
     # Cp} as /analyze returned them): drawn hollow and grey, not in the mean.
     excluded_wells: List[dict] = []
+    value_label: str = "Cp"                   # Cp | Ct | Cq: axis title, limit label and caption
+
+
+def _value_label(v) -> str:
+    v = str(v or "").strip()
+    return v if v in ("Cp", "Ct", "Cq") else "Cp"
 
 
 def _mark_excluded(df: pd.DataFrame, excluded: List[dict]) -> pd.Series:
@@ -1406,13 +1950,19 @@ def _mark_excluded(df: pd.DataFrame, excluded: List[dict]) -> pd.Series:
 def plot_cp(body: CpPlotRequest):
     """Raw Cp per gene x sample, reference genes included, with a dotted line at
     the Cp limit so genes near or past detection are easy to spot and exclude.
-    Undetermined wells (no Cp) are drawn at the limit as crosses."""
-    rows = [(r.get("Gene"), r.get("Sample"), r.get("Cp"), p.get("name", ""), r.get("Well"))
-            for p in body.pairs or qpcr_library.load_records(body.run_ids)
+    Undetermined wells (no Cp) are drawn at the limit as crosses. Wells the
+    user omitted are drawn as grey diamonds and left out of the means."""
+    vl = _value_label(body.value_label)
+    title = f"Raw {vl} values" if body.title is None or body.title.strip() == "Raw Cp values" else body.title
+    rows = [(r.get("Gene"), r.get("Sample"), r.get("Cp"), p.get("name", ""), r.get("Well"), 1 if r.get("Omitted") else 0)
+            for p in body.pairs or qpcr_library.load_records(body.run_ids, include_omitted=True)
             for r in p.get("records") or []]
-    df = pd.DataFrame(rows, columns=["Gene", "Sample", "Cp", "Run", "Well"])
+    df = pd.DataFrame(rows, columns=["Gene", "Sample", "Cp", "Run", "Well", "om"])
     df["Cp"] = pd.to_numeric(df["Cp"], errors="coerce")
     df = df[df["Gene"].isin(body.gene_order) & df["Sample"].isin(body.sample_order)].copy()
+    has_om = bool(df["om"].any())
+    if not has_om:
+        df = df.drop(columns=["om"])
     marked = bool(body.excluded_wells)
     if marked:
         df["bo"] = _mark_excluded(df, body.excluded_wells)
@@ -1439,13 +1989,14 @@ def plot_cp(body: CpPlotRequest):
               if angled else "")
     df["nd"] = df["Cp"].isna().astype(int)
     df["Cp"] = df["Cp"].fillna(lim)
+    und_txt = f"× undetermined well (no {vl}), drawn at the limit"
     # Best of three: left-out wells are drawn hollow and grey and kept out of
     # the mean, so the bar shows what the analysis used.
     if marked:
         bo_split = 'dat$bo[is.na(dat$bo)] <- 0\nbo <- dat[dat$bo == 1, , drop=FALSE]\ndet <- dat[dat$nd == 0 & dat$bo == 0, , drop=FALSE]\n'
         bo_layer = (f'if (nrow(bo) > 0) p <- p + ggplot2::geom_point(data=bo, ggplot2::aes(x, Cp), shape=21, fill="white", colour="grey55", '
                     f'stroke=0.7, size={body.point_size}, position=ggplot2::position_jitter(width=.w * 0.22, height=0, seed=3))\n')
-        caption = ('.cap <- c(if (nrow(und) > 0) "× undetermined well (no Cp), drawn at the limit", '
+        caption = (f'.cap <- c(if (nrow(und) > 0) "{und_txt}", '
                    'if (nrow(bo) > 0) "Hollow grey dots: wells left out by best of three (not in the mean)")\n'
                    '.cap <- if (length(.cap)) paste(.cap, collapse="\\n") else NULL\n')
         bo_summ = ", n_left_out=sum(bo)"
@@ -1453,7 +2004,19 @@ def plot_cp(body: CpPlotRequest):
     else:
         bo_split = bo_layer = bo_summ = ""
         used = "nd == 0"
-        caption = '.cap <- if (nrow(und) > 0) "× undetermined well (no Cp), drawn at the limit" else NULL\n'
+        caption = f'.cap <- if (nrow(und) > 0) "{und_txt}" else NULL\n'
+    # Omitted wells (only when there are any, so other figures are unchanged):
+    # grey diamonds, out of the means, the undetermined crosses and the summary.
+    om_split = om_layer = om_cap = ""
+    if has_om:
+        om_split = ('om <- dat[dat$om == 1, , drop=FALSE]\ndet <- det[det$om == 0, , drop=FALSE]\n'
+                    'und <- und[und$om == 0, , drop=FALSE]\n')
+        om_layer = (f'if (nrow(om) > 0) p <- p + ggplot2::geom_point(data=om, ggplot2::aes(x, Cp), shape=23, fill="grey88", '
+                    f'colour="grey60", stroke=0.5, size={body.point_size}, position=ggplot2::position_jitter(width=.w * 0.22, height=0, seed=4))\n')
+        om_cap = ('.cap <- c(.cap, if (nrow(om) > 0) "Grey diamonds: wells you omitted (not used)")\n'
+                  '.cap <- if (length(.cap)) paste(.cap, collapse="\\n") else NULL\n')
+        used = f"om == 0 & {used}"
+        bo_summ += ", n_omitted=sum(om)"
 
     # One fixed lane per sample (as in the grouped fold-change plot), so the
     # mean bars always sit on their own wells even when a gene lacks a sample.
@@ -1470,22 +2033,22 @@ dat$Sample <- factor(.samples[dat$si], levels=.samples)
 dat$x <- as.integer(dat$Gene) + dw * ((2 * as.integer(dat$Sample) - 1 - .S) / (2 * .S))
 det <- dat[dat$nd == 0, , drop=FALSE]
 {bo_split}und <- dat[dat$nd == 1, , drop=FALSE]
-{caption}mn <- det %>% dplyr::group_by(Gene, Sample, x) %>% dplyr::summarise(m=mean(Cp), .groups="drop")
+{om_split}{caption}{om_cap}mn <- det %>% dplyr::group_by(Gene, Sample, x) %>% dplyr::summarise(m=mean(Cp), .groups="drop")
 p <- ggplot2::ggplot()
 p <- p + ggplot2::annotate("rect", xmin=-Inf, xmax=Inf, ymin=.lim, ymax=Inf, fill="#c1666b", alpha=0.08)
 {divider}p <- p + ggplot2::geom_crossbar(data=mn, ggplot2::aes(x=x, y=m, ymin=m, ymax=m), width=.w * 0.9, linewidth=0.3, colour="black")
 p <- p + ggplot2::geom_point(data=det, ggplot2::aes(x, Cp, fill=Sample), shape=21, colour="black", stroke=0.3, size={body.point_size}, position=ggplot2::position_jitter(width=.w * 0.22, height=0, seed=1))
 if (nrow(und) > 0) p <- p + ggplot2::geom_point(data=und, ggplot2::aes(x, Cp), shape=4, colour="#c1666b", stroke=0.9, size={body.point_size * 1.1:.2f}, position=ggplot2::position_jitter(width=.w * 0.22, height=0, seed=2))
-{bo_layer}p <- p + ggplot2::geom_hline(yintercept=.lim, linetype="dotted", colour="#c1666b", linewidth=0.8)
-p <- p + ggplot2::annotate("text", x=Inf, y=.lim, label=sprintf("Cp %g", .lim), hjust=1.05, vjust=-0.6, colour="#c1666b", size={max(3, body.font_size / 3.5):.2f})
+{bo_layer}{om_layer}p <- p + ggplot2::geom_hline(yintercept=.lim, linetype="dotted", colour="#c1666b", linewidth=0.8)
+p <- p + ggplot2::annotate("text", x=Inf, y=.lim, label=sprintf("{vl} %g", .lim), hjust=1.05, vjust=-0.6, colour="#c1666b", size={max(3, body.font_size / 3.5):.2f})
 p <- p + ggplot2::expand_limits(y=.lim + 1)
 p <- p + ggplot2::scale_fill_manual(values=.cols, labels={_r_vec(labels)}, drop=FALSE)
 p <- p + ggplot2::scale_x_continuous(breaks=seq_along(.genes), labels={_r_vec(xlabels)}, expand=c(0, 0)) + ggplot2::coord_cartesian(xlim=c(0.5, length(.genes) + 0.5))
-p <- p + ggplot2::labs(title="{_resc(body.title)}", x=NULL, y="Cp", fill=NULL, caption=.cap)
+p <- p + ggplot2::labs(title="{_resc(title)}", x=NULL, y="{vl}", fill=NULL, caption=.cap)
 {_theme_layer(body.theme, body.font_size)}{xangle}{_transparent_layer(body.transparent)}mpfig_render(p, width={int(body.width)}, height={int(body.height)}, res={int(body.dpi)}, format="{export_fmt}", bg="{bg}")
 summ <- dat %>% dplyr::group_by(Gene, Sample) %>% dplyr::summarise(
   mean_Cp=if (any({used})) mean(Cp[{used}]) else NA_real_, sd=sd(Cp[{used}]), n_wells=dplyr::n(),
-  n_undetermined=sum(nd), n_at_or_above_limit=sum(nd == 0 & Cp >= .lim){bo_summ}, .groups="drop")
+  n_undetermined=sum({"nd & om == 0" if has_om else "nd"}), n_at_or_above_limit=sum({"nd == 0 & om == 0" if has_om else "nd == 0"} & Cp >= .lim){bo_summ}, .groups="drop")
 mpfig_data(summ, "qpcr_cp_summary")
 """
     data = _indexed(df, genes, samples)

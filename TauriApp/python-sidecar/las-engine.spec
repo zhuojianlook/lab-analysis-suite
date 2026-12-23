@@ -14,7 +14,7 @@ hiddenimports = [
     'uvicorn.lifespan', 'uvicorn.lifespan.on', 'uvicorn.lifespan.off',
     'multipart', 'multipart.multipart',
     'config', 'r_bridge', 'r_settings', 'r_packages', 'rjobs',
-    'platemap', 'qpcr', 'qpcr_library', 'xcelligence', 'rnaseq', 'scrna', 'spatial', 'microbiome',
+    'platemap', 'qpcr', 'qpcr_library', 'qpcr_eds', 'qpcr_ct', 'scipy.signal', 'xcelligence', 'rnaseq', 'scrna', 'spatial', 'microbiome',
     'graph', 'graph_stats', 'graph_plot', 'graph_library',
     'circos', 'circos_import', 'circos_genesets', 'circos_layout', 'circos_plot',
 ]
