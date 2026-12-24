@@ -35,16 +35,23 @@ import TableChartIcon from "@mui/icons-material/TableChart";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import ShowChartIcon from "@mui/icons-material/ShowChart";
 import TuneIcon from "@mui/icons-material/Tune";
+import EditNoteIcon from "@mui/icons-material/EditNote";
+import WorkspacesOutlinedIcon from "@mui/icons-material/WorkspacesOutlined";
 import {
   analyzeQpcr,
+  createQpcrExperiment,
+  deleteQpcrExperiment,
   deleteQpcrRun,
+  getQpcrExperiments,
   getQpcrLibrary,
+  updateQpcrExperiment,
   importQpcrRuns,
   plotQpcr,
   plotQpcrCp,
   saveQpcrManualRun,
   type QpcrAnalyzeResult,
   type QpcrExcludedWell,
+  type QpcrExperiment,
   type QpcrLibrary,
   type QpcrLibraryRun,
 } from "../../api/client";
@@ -70,11 +77,22 @@ import {
 import {
   displayName, duplicateNames, isRenamed, labelsFor, readSampleNames, withName, withoutNames, writeSampleNames, type SampleNames,
 } from "./sampleNames";
+import { QPCR_PALETTES, paletteColors } from "./qpcrPalettes";
+import {
+  PREF_ACTIVE_EXPERIMENT, experimentsOf, freshExperimentName, parsePrefs, prefsJson, type ExperimentPrefs,
+} from "./experiments";
+import { QpcrExperiments } from "./QpcrExperiments";
+import { QpcrRunEditor } from "./QpcrRunEditor";
+import { useFiguresStore } from "../../store/figuresStore";
+import type { SendChoice } from "../shared/PlotResult";
 
-const PALETTES: Record<string, string[]> = {
-  Default: ["#5a7fa8", "#63a66a", "#c1666b", "#d4a05a", "#8a6fae", "#4aa3a3", "#b07aa1", "#9c9c4a"],
-  "Colour-blind": ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000"],
-  Greyscale: ["#1f1f1f", "#5c5c5c", "#8f8f8f", "#c2c2c2", "#3d3d3d", "#737373", "#a8a8a8", "#e0e0e0"],
+const DEFAULT_PALETTE = QPCR_PALETTES[0].colors;
+
+const readActiveExperiment = (): number | null => {
+  try { const v = Number(localStorage.getItem(PREF_ACTIVE_EXPERIMENT)); return Number.isInteger(v) && v > 0 ? v : null; } catch { return null; }
+};
+const writeActiveExperiment = (id: number | null) => {
+  try { if (id === null) localStorage.removeItem(PREF_ACTIVE_EXPERIMENT); else localStorage.setItem(PREF_ACTIVE_EXPERIMENT, String(id)); } catch { /* ignore */ }
 };
 
 /** Common qPCR reference genes — pre-selected as the reference when present. */
@@ -95,7 +113,7 @@ type Step = "data" | "analysis" | "figure";
 type StepError = { step: Step; msg: string } | null;
 /** `boKey`: the inputs that decide which wells best of three leaves out. */
 type Selection = { genes: string[]; refs: string[]; samples: string[]; key: string; boKey: string };
-type CanvasTab = "overview" | "cp" | "figure" | "results" | "qc";
+type CanvasTab = "experiments" | "overview" | "cp" | "figure" | "results" | "qc";
 
 /** A figure response; `notes` = what the engine had to leave off the figure. */
 type PlotResult = RunRResponse & { notes?: string[]; size?: { width: number; height: number } };
@@ -195,12 +213,12 @@ function CanvasEmpty({ active, action }: { active: number; action?: ReactNode })
 }
 
 /** A rendered figure that stays visible (dimmed) while a newer one renders. */
-function FigureView({ result, busy, baseName, fitHeight }: {
-  result: RunRResponse; busy: boolean; baseName: string; fitHeight: string;
+function FigureView({ result, busy, baseName, fitHeight, sendChoices }: {
+  result: RunRResponse; busy: boolean; baseName: string; fitHeight: string; sendChoices?: SendChoice[];
 }) {
   return (
     <Box sx={{ position: "relative", alignSelf: "flex-start", maxWidth: "100%" }}>
-      <PlotResult result={result} baseName={baseName} fitHeight={fitHeight} />
+      <PlotResult result={result} baseName={baseName} fitHeight={fitHeight} sendChoices={sendChoices} />
       {busy && (
         <Box sx={{ position: "absolute", inset: 0, bgcolor: "rgba(28,28,30,0.35)", display: "grid", placeItems: "center", borderRadius: 1 }}>
           <CircularProgress size={28} />
@@ -272,7 +290,17 @@ export function QpcrView() {
   // ── run library ───────────────────────────────────────────────────────────
   const [library, setLibrary] = useState<QpcrLibraryRun[] | null>(null);
   const [libraryPath, setLibraryPath] = useState("");
-  const [includedIds, setIncludedIds] = useState<ReadonlySet<number>>(() => new Set());
+  /** Ticked runs when no experiment is open (an experiment keeps its own, in its prefs). */
+  const [includedAll, setIncludedAll] = useState<ReadonlySet<number>>(() => new Set());
+  const [experiments, setExperiments] = useState<QpcrExperiment[]>([]);
+  /** null until the experiments have loaded (nothing is created before). */
+  const [expLoaded, setExpLoaded] = useState(false);
+  const experimentsRef = useRef<QpcrExperiment[]>([]);
+  experimentsRef.current = experiments;
+  const [activeExpId, setActiveExpId] = useState<number | null>(readActiveExperiment);
+  /** The run whose values are open in the editor. */
+  const [editRunId, setEditRunId] = useState<number | null>(null);
+  const [sendingPanels, setSendingPanels] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState<{ tone: "success" | "warning"; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
@@ -305,14 +333,14 @@ export function QpcrView() {
   /** The user's gene order (view-only; see geneOrder.ts), per gene panel. */
   const [geneOrderStore, setGeneOrderStore] = useState(readGeneOrderStore);
   /** The user's sample order on the figures (view-only too), per set of samples. */
-  const [sampleOrderStore, setSampleOrderStore] = useState(() => readOrderStore(PREF_SAMPLE_ORDER));
+  const [globalSampleOrder, setGlobalSampleOrder] = useState(() => readOrderStore(PREF_SAMPLE_ORDER));
   const [sampleLabels, setSampleLabels] = useState(false);
   /** null = automatic: "Vs control only" for panels with many samples (ANOVA), else all pairs. */
   const [bracketsChoice, setBracketsChoice] = useState<"all" | "control" | null>(null);
   const [theme, setTheme] = useState<"prism" | "classic" | "minimal">("prism");
   const [errorType, setErrorType] = useState<"SD" | "SEM">("SD");
-  const [showPoints, setShowPoints] = useState(false);
-  const [pointSize, setPointSize] = useState(1.8);
+  const [showPoints, setShowPoints] = useState(true);
+  const [pointSize, setPointSize] = useState(1);
   const [barWidth, setBarWidth] = useState(0.7);
   const [sigLevel, setSigLevel] = useState(0.05);
   const [hideNs, setHideNs] = useState(true);
@@ -320,11 +348,11 @@ export function QpcrView() {
   const [xlabel, setXlabel] = useState("Gene");
   const [ylabel, setYlabel] = useState("Fold change");
   const [fontSize, setFontSize] = useState(14);
-  const [colors, setColors] = useState<Record<string, string>>({});
-  /** Names on the figures (display only; the data keep the original names). Remembered. */
-  const [sampleNames, setSampleNamesState] = useState<SampleNames>(readSampleNames);
-  const setSampleNames = (f: (prev: SampleNames) => SampleNames) =>
-    setSampleNamesState((prev) => { const next = f(prev); writeSampleNames(next); return next; });
+  /** Colours with no experiment open (and the defaults every sample gets). */
+  const [globalColors, setGlobalColors] = useState<Record<string, string>>({});
+  /** Names on the figures with no experiment open (display only; the data keep the original names). Remembered. */
+  const [globalNames, setGlobalNames] = useState<SampleNames>(readSampleNames);
+  const [paletteReverse, setPaletteReverse] = useState(false);
   const [plotWidth, setPlotWidth] = useState(1200);
   const [plotHeight, setPlotHeight] = useState(800);
   /** Panel per gene: let the figure grow taller (never shorter) when the panels need room. */
@@ -353,11 +381,79 @@ export function QpcrView() {
   const figKey = useRef<string | null>(null);
   /** Params key of the fold-change figure on screen (set when a render succeeds). */
   const renderedKey = useRef<string | null>(null);
+  /** The settings the fold-change figure on screen was drawn with ("each gene separately" uses them). */
+  const renderedParams = useRef<ReturnType<typeof buildParams> | null>(null);
   /** Params key of the last requested Cp render. */
   const cpKeyRendered = useRef<string | null>(null);
 
   // ── derived data ──────────────────────────────────────────────────────────
   const runs = library ?? [];
+  // ── experiments: the open one decides which runs are shown and keeps its own
+  // ticks, figure names, sample order and colours (see experiments.ts) ──────
+  const activeExp = activeExpId === null || !expLoaded ? null : experiments.find((e) => e.id === activeExpId) ?? null;
+  const prefs: ExperimentPrefs | null = useMemo(() => (activeExp ? parsePrefs(activeExp.prefs) : null), [activeExp]);
+  /** The runs in view: the open experiment's, else the whole library. */
+  const scopeRuns = activeExp ? runs.filter((r) => activeExp.runs.includes(r.name)) : runs;
+  const includedIds: ReadonlySet<number> = activeExp && prefs
+    ? new Set(scopeRuns.filter((r) => !prefs.off.includes(r.name)).map((r) => r.id))
+    : includedAll;
+  const sampleNames: SampleNames = prefs ? prefs.sample_names : globalNames;
+  const sampleOrderStore = prefs ? prefs.sample_order : globalSampleOrder;
+  const colors: Record<string, string> = prefs ? { ...globalColors, ...prefs.colors } : globalColors;
+
+  // Per-experiment choices are saved shortly after the last change.
+  const prefsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPrefs = useRef<{ id: number; prefs: Record<string, unknown> } | null>(null);
+  const flushPrefs = async () => {
+    if (prefsTimer.current) { clearTimeout(prefsTimer.current); prefsTimer.current = null; }
+    const p = pendingPrefs.current;
+    pendingPrefs.current = null;
+    if (!p) return;
+    try { await updateQpcrExperiment({ id: p.id, prefs: p.prefs }); } catch (e) { setErr({ step: "data", msg: `Couldn't save the experiment's settings: ${errMsg(e)}` }); }
+  };
+  useEffect(() => {
+    // Save before the window goes away or is hidden (a closing app may not wait for the timer).
+    const now = () => { void flushPrefs(); };
+    const hidden = () => { if (document.visibilityState === "hidden") now(); };
+    window.addEventListener("pagehide", now);
+    window.addEventListener("beforeunload", now);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", now);
+      window.removeEventListener("beforeunload", now);
+      document.removeEventListener("visibilitychange", hidden);
+      now();
+    };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const updatePrefs = (f: (p: ExperimentPrefs) => ExperimentPrefs) => {
+    if (!activeExp) return;
+    const id = activeExp.id;
+    // Several changes before the next render build on each other.
+    const base = pendingPrefs.current?.id === id ? pendingPrefs.current.prefs : activeExp.prefs;
+    const next = prefsJson(f(parsePrefs(base)));
+    if (pendingPrefs.current && pendingPrefs.current.id !== id) void flushPrefs();
+    pendingPrefs.current = { id, prefs: next };
+    setExperiments((prev) => prev.map((e) => (e.id === id ? { ...e, prefs: next } : e)));
+    if (prefsTimer.current) clearTimeout(prefsTimer.current);
+    prefsTimer.current = setTimeout(() => { void flushPrefs(); }, 300);
+  };
+  const setSampleNames = (f: (prev: SampleNames) => SampleNames) => {
+    if (activeExp) updatePrefs((p) => ({ ...p, sample_names: f(p.sample_names) }));
+    else setGlobalNames((prev) => { const next = f(prev); writeSampleNames(next); return next; });
+  };
+  const setColors = (f: (prev: Record<string, string>) => Record<string, string>) => {
+    if (activeExp) {
+      updatePrefs((p) => {
+        // The experiment keeps a colour for each of its samples (not a
+        // difference from the All-runs colours, which can change).
+        const next = f({ ...globalColors, ...p.colors });
+        const keep = new Set([...Object.keys(p.colors), ...ds.samples]);
+        return { ...p, colors: Object.fromEntries(Object.entries(next).filter(([k]) => keep.has(k))) };
+      });
+    }
+    else setGlobalColors(f);
+  };
+
   const includedKey = [...includedIds].sort((a, b) => a - b).join(",");
   const ds = useMemo(
     () => buildDataset(runs.filter((r) => includedIds.has(r.id))),
@@ -392,9 +488,13 @@ export function QpcrView() {
   const sampleKey = panelKey(ds.samples);
   const savedSamples = savedOrderFor(sampleOrderStore, sampleKey);
   const saveSampleOrder = (order: string[]) => {
-    const next = withSavedOrder(sampleOrderStore, sampleKey, order, ds.samples);
+    if (activeExp) {
+      updatePrefs((p) => ({ ...p, sample_order: withSavedOrder(p.sample_order, sampleKey, order, ds.samples) }));
+      return;
+    }
+    const next = withSavedOrder(globalSampleOrder, sampleKey, order, ds.samples);
     writeOrderStore(PREF_SAMPLE_ORDER, next);
-    setSampleOrderStore(next);
+    setGlobalSampleOrder(next);
   };
   const orderSamples = (list: readonly string[]) => orderGenes(savedSamples, list);
   const cpSamples = orderSamples(experimental.length ? sampleOrder : samples);
@@ -451,13 +551,82 @@ export function QpcrView() {
   const adoptLibrary = (lib: QpcrLibrary, include: string[] = []) => {
     setLibrary(lib.runs);
     setLibraryPath(lib.path);
-    setIncludedIds((prev) => {
+    setIncludedAll((prev) => {
       const ids = new Set(lib.runs.map((r) => r.id));
       const next = new Set([...prev].filter((id) => ids.has(id)));
       lib.runs.forEach((r) => { if (include.includes(r.name)) next.add(r.id); });
       writeIncluded(next);
       return next;
     });
+  };
+
+  const loadExperiments = async () => {
+    try {
+      const res = await getQpcrExperiments();
+      setExperiments(res.experiments);
+      setExpLoaded(true);
+    } catch (e) {
+      setErr({ step: "data", msg: `Couldn't open the experiments: ${errMsg(e)}` });
+    }
+  };
+
+  /** Open an experiment (null: all runs). */
+  const openExperiment = (id: number | null) => {
+    void flushPrefs();
+    setActiveExpId(id);
+    writeActiveExperiment(id);
+    if (id !== null) { setCanvasTab("overview"); setOpen((p) => ({ ...p, data: true })); }
+  };
+
+  const createExperiment = async (e: { name?: string; x: number; y: number; runs: string[] }) => {
+    if (!expLoaded) { void loadExperiments(); return; }
+    await flushPrefs();
+    try {
+      const res = await createQpcrExperiment({ name: e.name ?? freshExperimentName(experiments), x: e.x, y: e.y, runs: e.runs });
+      setExperiments(res.experiments);
+    } catch (err) {
+      setErr({ step: "data", msg: errMsg(err) });
+    }
+  };
+
+  /** Change an experiment's name, place or runs (shown at once, then saved). */
+  const updateExperiment = async (e: { id: number; name?: string; x?: number; y?: number; runs?: string[] }) => {
+    // A run taken out is no longer "unticked" there: added back later, it comes in ticked.
+    const pruned = (prefs: Record<string, unknown>, runs: string[]) => {
+      const p = parsePrefs(prefs);
+      return p.off.every((n) => runs.includes(n)) ? prefs : prefsJson({ ...p, off: p.off.filter((n) => runs.includes(n)) });
+    };
+    if (e.runs && pendingPrefs.current?.id === e.id) pendingPrefs.current = { id: e.id, prefs: pruned(pendingPrefs.current.prefs, e.runs) };
+    setExperiments((prev) => prev.map((x) => (x.id === e.id
+      ? { ...x, ...(e.name !== undefined ? { name: e.name } : {}), ...(e.x !== undefined ? { x: e.x } : {}),
+        ...(e.y !== undefined ? { y: e.y } : {}), ...(e.runs !== undefined ? { runs: e.runs, prefs: pruned(x.prefs, e.runs) } : {}) }
+      : x)));
+    try {
+      await updateQpcrExperiment(e);
+    } catch (err) {
+      setErr({ step: "data", msg: errMsg(err) });
+      void loadExperiments();
+    }
+  };
+
+  const removeExperiment = async (id: number) => {
+    await flushPrefs();
+    if (id === activeExpId) openExperiment(null);
+    try {
+      setExperiments((await deleteQpcrExperiment(id)).experiments);
+    } catch (err) {
+      setErr({ step: "data", msg: errMsg(err) });
+    }
+  };
+
+  /** New runs while an experiment is open join it (the experiment open when
+   *  the import started, as it is now — not as it was then). */
+  const addToOpenExperiment = (names: string[], id: number | null = activeExp?.id ?? null) => {
+    const ex = id === null ? undefined : experimentsRef.current.find((e) => e.id === id);
+    if (!ex || !names.length) return "";
+    const add = names.filter((n) => !ex.runs.includes(n));
+    if (add.length) void updateExperiment({ id: ex.id, runs: [...ex.runs, ...add] });
+    return ` Added to “${ex.name}”.`;
   };
 
   const loadLibrary = async () => {
@@ -468,12 +637,12 @@ export function QpcrView() {
       const ids = new Set(lib.runs.map((r) => r.id));
       setLibrary(lib.runs);
       setLibraryPath(lib.path);
-      setIncludedIds(new Set(saved === null ? ids : saved.filter((id) => ids.has(id))));
+      setIncludedAll(new Set(saved === null ? ids : saved.filter((id) => ids.has(id))));
     } catch (e) {
       setErr({ step: "data", msg: `Couldn't open the run library: ${errMsg(e)}` });
     }
   };
-  useEffect(() => { void loadLibrary(); }, []);
+  useEffect(() => { void loadLibrary(); void loadExperiments(); }, []);
 
   const importFiles = async (dropped: File[]) => {
     setErr(null);
@@ -490,12 +659,15 @@ export function QpcrView() {
     if (!fs.length) { setImportNote({ tone: "warning", text: clash.join(". ") + "." }); return; }
     setImporting(true);
     try {
-      const tickedBefore = new Set(runs.filter((r) => includedIds.has(r.id)).map((r) => r.name));
+      // (the All-runs ticks: an open experiment keeps its own, by run name)
+      const tickedBefore = new Set(runs.filter((r) => includedAll.has(r.id)).map((r) => r.name));
+      const expAtStart = activeExp?.id ?? null;
       const res = await importQpcrRuns(fs);
       // New runs are ticked; a replaced run (new id) keeps the tick state it had.
       adoptLibrary(res, [...res.added, ...res.replaced.filter((n) => tickedBefore.has(n))]);
       const sum = importSummary({ ...res, errors: [...clash, ...res.errors] });
-      setImportNote(sum);
+      const joined = addToOpenExperiment(res.added, expAtStart);
+      setImportNote(joined && sum ? { ...sum, text: sum.text + joined } : sum);
       if (res.added.length || res.replaced.length) setOpen((p) => ({ ...p, analysis: true }));
     } catch (e) {
       setErr({ step: "data", msg: errMsg(e) });
@@ -507,7 +679,8 @@ export function QpcrView() {
   /** After omitting wells or re-analysing a run on the QC view: the run has a
    *  new id under the same name, so it is re-ticked by name (analyses that used
    *  it become stale through the changed run ids). */
-  const adoptChangedRun = (lib: QpcrLibrary, names: string[]) => adoptLibrary(lib, names);
+  const adoptChangedRun = (lib: QpcrLibrary, names: string[]) =>
+    adoptLibrary(lib, names.filter((n) => runs.some((r) => r.name === n && includedAll.has(r.id))));
 
   /** Open a QuantStudio run's analysis settings (on the QC curves tab). */
   const openRunSettings = (r: QpcrLibraryRun) => {
@@ -518,25 +691,41 @@ export function QpcrView() {
 
   const removeRun = async (id: number) => {
     setConfirmDelete(null);
+    const name = runs.find((r) => r.id === id)?.name;
     try {
       adoptLibrary(await deleteQpcrRun(id));
+      // The engine took the run out of every experiment too.
+      if (name) {
+        setExperiments((prev) => prev.map((e) => {
+          if (!e.runs.includes(name)) return e;
+          const p = parsePrefs(e.prefs);
+          return { ...e, runs: e.runs.filter((n) => n !== name), prefs: prefsJson({ ...p, off: p.off.filter((n) => n !== name) }) };
+        }));
+      }
     } catch (e) {
       setErr({ step: "data", msg: errMsg(e) });
     }
   };
 
-  const toggleRun = (id: number) =>
-    setIncludedIds((prev) => {
+  const toggleRun = (id: number) => {
+    if (activeExp) {
+      const name = runs.find((r) => r.id === id)?.name;
+      if (name) updatePrefs((p) => ({ ...p, off: p.off.includes(name) ? p.off.filter((n) => n !== name) : [...p.off, name] }));
+      return;
+    }
+    setIncludedAll((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       writeIncluded(next);
       return next;
     });
+  };
 
   const setAllRuns = (on: boolean) => {
+    if (activeExp) { updatePrefs((p) => ({ ...p, off: on ? [] : scopeRuns.map((r) => r.name) })); return; }
     const next = new Set(on ? runs.map((r) => r.id) : []);
     writeIncluded(next);
-    setIncludedIds(next);
+    setIncludedAll(next);
   };
 
   /** An unused "Manual <date time>" run name. */
@@ -570,6 +759,7 @@ export function QpcrView() {
   }, [savedAs]);
 
   const saveManual = async (records: QpcrRecord[]) => {
+    await flushPrefs();   // a rename rewrites experiments' settings in the engine
     const name = manualName.trim();
     if (!name) { setManualErr("Give the plate a name."); return; }
     setSavingManual(true);
@@ -579,11 +769,28 @@ export function QpcrView() {
       const res = await saveQpcrManualRun(name, records, savedManualRun && savedManualRun.name !== name ? savedManualRun.name : null);
       if (res.error) { setManualErr(res.error); return; }
       useQpcrManualStore.getState().setSavedAs(name);
+      // A renamed plate stays in its experiments (the engine moved it): rename
+      // it here in the same update, so an open experiment never shows a
+      // moment without it (that would drop the analysis choices it supplies).
+      const old = res.renamed_from;
+      if (old) {
+        setExperiments((prev) => prev.map((e) => {
+          if (!e.runs.includes(old)) return e;
+          const p = parsePrefs(e.prefs);
+          return {
+            ...e, runs: [...new Set(e.runs.map((n) => (n === old ? name : n)))],
+            prefs: prefsJson({ ...p, off: [...new Set(p.off.map((n) => (n === old ? name : n)))] }),
+          };
+        }));
+      }
       adoptLibrary(res, [name]);
       setManualOpen(false);
+      if (old) void loadExperiments();
+      const joined = !res.replaced && !res.renamed_from ? addToOpenExperiment([name]) : "";
       setImportNote({
         tone: "success",
-        text: res.renamed_from ? `Renamed ${res.renamed_from} to ${name}.` : `${res.replaced ? "Updated" : "Added"} ${name}.`,
+        text: (res.renamed_from ? `Renamed ${res.renamed_from} to ${name}.` : `${res.replaced ? "Updated" : "Added"} ${name}.`) + joined
+          + (res.notes?.length ? ` ${res.notes.join(" ")}` : ""),
       });
       setOpen((p) => ({ ...p, analysis: true }));
     } catch (e) {
@@ -610,9 +817,21 @@ export function QpcrView() {
     setControl((prev) => (sampleSet.has(prev) ? prev : ""));
     setExperimental((prev) => prev.filter((s) => sampleSet.has(s)));
     // Colours are only ever added, so an existing figure keeps its look.
-    setColors((prev) => assignColors(prev, ds.samples, PALETTES.Default));
+    setGlobalColors((prev) => assignColors(prev, ds.samples, DEFAULT_PALETTE));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetKey]);
+
+  // An open experiment keeps its own colour for each of its samples: a sample
+  // it has none for yet takes the current one, once (later changes in All
+  // runs then leave the experiment's figures alone).
+  useEffect(() => {
+    if (!activeExp || !prefs) return;
+    const missing = ds.samples.filter((smp) => !(smp in prefs.colors) && globalColors[smp]);
+    if (missing.length) {
+      updatePrefs((p) => ({ ...p, colors: { ...Object.fromEntries(missing.map((smp) => [smp, globalColors[smp]])), ...p.colors } }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeExp?.id, datasetKey, globalColors]);
 
   // ── analysis + figures ────────────────────────────────────────────────────
 
@@ -634,12 +853,47 @@ export function QpcrView() {
       if (seq === plotSeq.current) {
         setPlot(res);
         renderedKey.current = res.success ? JSON.stringify(params) : null;
+        renderedParams.current = res.success ? params : null;
       }
     } catch (e) {
       if (seq === plotSeq.current) setErr({ step: "figure", msg: errMsg(e) });
     } finally {
       if (seq === plotSeq.current) setPlotting(false);
     }
+  };
+
+  /** Panel per gene → Figures: each gene drawn as a figure of its own (same
+   *  style, sample names, colours and brackets), one Figures item per gene. */
+  const sendPanelsToFigures = async () => {
+    const params = renderedParams.current;
+    if (!analysis || !params || sendingPanels) return;
+    const genesOn = params.gene_order;
+    // About the size one panel has in the whole figure, never tiny.
+    const cols = Math.max(1, Math.ceil(Math.sqrt(genesOn.length)));
+    const w = Math.max(480, Math.min(plotWidth, Math.round(plotWidth / cols)));
+    const h = Math.round(w * 1.1);   // the legend sits under a single panel
+    const failed: string[] = [];
+    try {
+      for (const [i, g] of genesOn.entries()) {
+        setSendingPanels(`${i + 1} of ${genesOn.length}`);
+        try {
+          const res = await plotQpcr({
+            summary: analysis.summary,
+            points: (analysis.analysis_data ?? []).map((r) => ({ Gene: r.Gene, Sample: r.Sample, value: r.Fold_Change })),
+            ttest_results: analysis.ttest_results, anova_tukey_results: analysis.anova_tukey_results,
+            ...params, gene_order: [g], title: "", width: w, height: h,
+          });
+          const png = res.success ? res.plots?.[0] : undefined;
+          if (png) useFiguresStore.getState().add(png, `qpcr_${g}`, "qpcr_plot");
+          else failed.push(g);
+        } catch {
+          failed.push(g);
+        }
+      }
+    } finally {
+      setSendingPanels(null);
+    }
+    setErr(failed.length ? { step: "figure", msg: `Couldn't draw ${failed.join(", ")} on its own; the other panels are in Figures.` } : null);
   };
 
   const runAnalysis = async () => {
@@ -721,9 +975,11 @@ export function QpcrView() {
   };
 
   const applyPalette = (name: string) => {
-    const pal = PALETTES[name];
+    const pal = QPCR_PALETTES.find((p) => p.name === name);
+    if (!pal) return;
     const order = analyzedSel ? orderSamples(analyzedSel.samples) : cpSamples;
-    setColors((prev) => ({ ...prev, ...Object.fromEntries(order.map((s, i) => [s, pal[i % pal.length]])) }));
+    const cols = paletteColors(pal, order.length, paletteReverse);
+    setColors((prev) => ({ ...prev, ...Object.fromEntries(order.map((s, i) => [s, cols[i]])) }));
   };
 
   const render = () => { if (analysis && analyzedSel && !stale) void runPlot(analysis, analyzedSel); };
@@ -747,7 +1003,7 @@ export function QpcrView() {
 
   const dataSummary = !library ? "Opening the run library…"
     : !runs.length ? "Library is empty — add runs"
-      : `${ds.runs.length} of ${runs.length} run${runs.length > 1 ? "s" : ""} · ${ds.wells} wells · ${samples.length} samples`;
+      : `${activeExp ? `${activeExp.name} · ` : ""}${ds.runs.length} of ${scopeRuns.length} run${scopeRuns.length !== 1 ? "s" : ""} · ${ds.wells} wells · ${samples.length} samples`;
 
   const testName = analysis?.anova_tukey_results.length ? "ANOVA + Tukey"
     : analysis?.ttest_results.length ? "t-test" : "no test";
@@ -756,8 +1012,9 @@ export function QpcrView() {
     : ds.runs.length ? "Pick genes and samples" : "Tick at least one run";
 
   // The filter box only exists above 6 runs; ignore a leftover filter below that.
-  const filter = runs.length > 6 ? runFilter.trim().toLowerCase() : "";
-  const shownRuns = filter ? runs.filter((r) => r.name.toLowerCase().includes(filter)) : runs;
+  const filter = scopeRuns.length > 6 ? runFilter.trim().toLowerCase() : "";
+  const shownRuns = filter ? scopeRuns.filter((r) => r.name.toLowerCase().includes(filter)) : scopeRuns;
+  const editRun = editRunId === null ? undefined : runs.find((r) => r.id === editRunId);
   // Name the instrument on every imported run once the library holds more than one kind.
   const mixedInstruments = new Set(runs.filter((r) => r.source !== "manual").map((r) => instrumentLabel(r))).size > 1;
 
@@ -773,24 +1030,56 @@ export function QpcrView() {
         <Alert severity={importNote.tone} onClose={() => setImportNote(null)} sx={{ mt: 1 }}>{importNote.text}</Alert>
       )}
 
+      <RailHeading>Experiment</RailHeading>
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        <TextField select size="small" fullWidth value={activeExp ? String(activeExp.id) : "all"}
+          onChange={(e) => openExperiment(e.target.value === "all" ? null : Number(e.target.value))}
+          slotProps={{ htmlInput: { "aria-label": "Experiment" } }}>
+          <MenuItem value="all">All runs (no experiment)</MenuItem>
+          {experiments.map((ex) => (
+            <MenuItem key={ex.id} value={String(ex.id)}>
+              {ex.name}
+              <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                {ex.runs.filter((n) => runs.some((r) => r.name === n)).length} runs
+              </Typography>
+            </MenuItem>
+          ))}
+        </TextField>
+        <Tooltip title="Group runs into experiments (Experiments tab)">
+          <Button size="small" startIcon={<WorkspacesOutlinedIcon />} onClick={() => setCanvasTab("experiments")} sx={{ flexShrink: 0 }}>
+            Arrange
+          </Button>
+        </Tooltip>
+      </Stack>
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+        {activeExp ? "Only this experiment's runs are shown and analysed; its figure names, sample order and colours are its own."
+          : experiments.length ? "Every run in the library. Open an experiment to analyse its runs on their own."
+            : "Group runs into experiments on the Experiments tab to analyse one experiment at a time."}
+      </Typography>
+
       <Stack direction="row" alignItems="center" sx={{ mt: 2, mb: 0.5 }}>
         <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10.5, letterSpacing: 0.8, lineHeight: 1.6, flexGrow: 1 }}>
-          Library{runs.length ? ` · ${runs.length} run${runs.length > 1 ? "s" : ""}` : ""}
+          {activeExp ? `Runs in ${activeExp.name}` : "Library"}{scopeRuns.length ? ` · ${scopeRuns.length} run${scopeRuns.length > 1 ? "s" : ""}` : ""}
         </Typography>
-        {runs.length > 1 && (
+        {scopeRuns.length > 1 && (
           <>
             <Button size="small" onClick={() => setAllRuns(true)} sx={{ minWidth: 0, px: 0.75 }}>All</Button>
             <Button size="small" color="inherit" onClick={() => setAllRuns(false)} sx={{ minWidth: 0, px: 0.75, color: "text.secondary" }}>None</Button>
           </>
         )}
       </Stack>
-      {runs.length > 6 && (
+      {scopeRuns.length > 6 && (
         <TextField size="small" fullWidth placeholder="Filter runs" value={runFilter}
           onChange={(e) => setRunFilter(e.target.value)} sx={{ mb: 0.75 }} />
       )}
       {library && !runs.length && (
         <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
           No runs yet. Runs you add are saved here and stay available next time.
+        </Typography>
+      )}
+      {library && !!runs.length && activeExp && !scopeRuns.length && (
+        <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>
+          No runs in this experiment yet — drag runs onto it on the Experiments tab.
         </Typography>
       )}
       {filter && !shownRuns.length && (
@@ -808,6 +1097,11 @@ export function QpcrView() {
                   : (r.has_curves || mixedInstruments) && (
                     <Chip size="small" variant="outlined" label={instrumentLabel(r)} sx={{ height: 17, fontSize: 10 }} />
                   )}
+                {!!r.n_edited && (
+                  <Tooltip title={`${r.n_edited} well${r.n_edited > 1 ? "s" : ""} edited by hand — see Edit values`}>
+                    <Box component="span" sx={{ color: "warning.main", fontSize: 11, flexShrink: 0 }}>✎ {r.n_edited}</Box>
+                  </Tooltip>
+                )}
                 {!!r.n_flagged && (
                   <Tooltip title={`${r.n_flagged} well${r.n_flagged > 1 ? "s" : ""} with QC flags — see the QC curves tab`}>
                     <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.4, color: "warning.main", fontSize: 11, flexShrink: 0 }}>
@@ -821,6 +1115,13 @@ export function QpcrView() {
                 {r.n_wells} wells · {r.genes.length} genes · {r.samples.length} samples{r.n_omitted ? ` · ${r.n_omitted} omitted` : ""}
               </Typography>
             </Box>
+            {confirmDelete !== r.id && (
+              <Tooltip title="Edit values (fix names and values of single wells)">
+                <IconButton size="small" aria-label={`Edit values of ${r.name}`} onClick={() => setEditRunId(r.id)}>
+                  <EditNoteIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+              </Tooltip>
+            )}
             {r.has_curves && confirmDelete !== r.id && (
               <Tooltip title="Analysis settings (threshold, baseline)">
                 <IconButton size="small" aria-label={`Analysis settings for ${r.name}`} onClick={() => openRunSettings(r)}>
@@ -833,6 +1134,13 @@ export function QpcrView() {
                 <Button size="small" color="error" onClick={() => removeRun(r.id)} sx={{ minWidth: 0, px: 0.75 }}>Remove</Button>
                 <Button size="small" color="inherit" onClick={() => setConfirmDelete(null)} sx={{ minWidth: 0, px: 0.75 }}>Keep</Button>
               </>
+            ) : activeExp ? (
+              <Tooltip title={`Take out of ${activeExp.name} (stays in the library)`}>
+                <IconButton size="small" aria-label={`Take ${r.name} out of ${activeExp.name}`}
+                  onClick={() => void updateExperiment({ id: activeExp.id, runs: activeExp.runs.filter((n) => n !== r.name) })}>
+                  <CloseIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Tooltip>
             ) : (
               <Tooltip title="Remove from library">
                 <IconButton size="small" aria-label={`Remove ${r.name} from the library`} onClick={() => setConfirmDelete(r.id)}>
@@ -861,7 +1169,7 @@ export function QpcrView() {
       )}
       {stepError("data")}
       {!library && err?.step === "data" && (
-        <Button size="small" startIcon={<RefreshIcon />} onClick={() => void loadLibrary()} sx={{ mt: 1 }}>Retry</Button>
+        <Button size="small" startIcon={<RefreshIcon />} onClick={() => { void loadLibrary(); void loadExperiments(); }} sx={{ mt: 1 }}>Retry</Button>
       )}
     </RailSection>
   );
@@ -1151,11 +1459,30 @@ export function QpcrView() {
       <LabeledSlider label="Font size" value={fontSize} onChange={setFontSize} min={8} max={28} step={1} format={(v) => `${v} pt`} />
 
       <RailHeading>Colours &amp; names</RailHeading>
-      <Stack direction="row" spacing={0.75} sx={{ mb: 1 }}>
-        {Object.keys(PALETTES).map((name) => (
-          <Chip key={name} size="small" variant="outlined" label={name} onClick={() => applyPalette(name)} />
-        ))}
+      <Stack direction="row" alignItems="center" sx={{ mb: 0.5 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+          Palette (applied in sample order{activeExp ? `, for ${activeExp.name}` : ""})
+        </Typography>
+        <FormControlLabel sx={{ mr: 0 }} control={<Switch size="small" checked={paletteReverse} onChange={(e) => setPaletteReverse(e.target.checked)} />}
+          label={<Typography variant="caption">Reverse</Typography>} />
       </Stack>
+      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.5, mb: 1.25 }}>
+        {QPCR_PALETTES.map((pal) => (
+          <Tooltip key={pal.name} title={pal.kind === "sequential" ? `${pal.name}: light to dark (suits a dose or time series)` : pal.name} placement="top" enterDelay={400}>
+            <Box component="button" type="button" onClick={() => applyPalette(pal.name)} aria-label={`Apply the ${pal.name} palette`}
+              sx={{
+                display: "flex", flexDirection: "column", gap: 0.4, p: 0.6, borderRadius: 1, border: 1, borderColor: "divider",
+                bgcolor: "transparent", color: "text.primary", cursor: "pointer", textAlign: "left", font: "inherit",
+                "&:hover": { borderColor: "text.secondary", bgcolor: "action.hover" },
+              }}>
+              <Box sx={{ display: "flex", height: 10, borderRadius: 0.5, overflow: "hidden" }}>
+                {paletteColors(pal, Math.min(8, pal.colors.length), paletteReverse).map((c, i) => <Box key={i} sx={{ flex: 1, bgcolor: c }} />)}
+              </Box>
+              <Typography variant="caption" sx={{ lineHeight: 1.2 }} noWrap>{pal.name}</Typography>
+            </Box>
+          </Tooltip>
+        ))}
+      </Box>
       <Stack spacing={0.75}>
         {plotSamples.map((s) => (
           <Stack key={s} direction="row" spacing={1} alignItems="center">
@@ -1248,6 +1575,14 @@ export function QpcrView() {
   const noData = !ds.runs.length;
   const lowShown = cpGenes.filter((g) => lowCp.has(g));
 
+  // Panel per gene: "Send to Figures" asks for the whole figure or each gene on its own.
+  const nPanels = analyzedSel ? plottedGenes(analyzedSel.genes, analyzedSel.refs).length : 0;
+  const sendChoices: SendChoice[] | undefined = layout === "faceted" && nPanels > 1 ? [
+    { label: "The whole figure", hint: `All ${nPanels} panels as one image`,
+      onClick: (b64) => useFiguresStore.getState().add(b64, "qpcr_plot", "qpcr_plot") },
+    { label: `Each gene separately (${nPanels} figures)`, hint: "Every panel drawn as a figure of its own, with the same style, names and brackets",
+      onClick: () => { void sendPanelsToFigures(); } },
+  ] : undefined;
   const figureBody = !analysis ? (
     <CanvasEmpty active={noData ? 0 : 1} />
   ) : !plot ? (
@@ -1266,7 +1601,10 @@ export function QpcrView() {
       {!!(plot as PlotResult).notes?.length && (
         <Alert severity="warning">{(plot as PlotResult).notes!.map((n) => <div key={n}>{n}</div>)}</Alert>
       )}
-      <FigureView result={plot} busy={plotting} baseName="qpcr_plot"
+      {sendingPanels && (
+        <Alert severity="info" icon={<CircularProgress size={16} />}>Drawing each gene for Figures… {sendingPanels}</Alert>
+      )}
+      <FigureView result={plot} busy={plotting} baseName="qpcr_plot" sendChoices={sendChoices}
         fitHeight={`calc(100vh - ${140 + (stale ? 60 : 0) + ((plot as PlotResult).notes?.length ? 70 : 0)}px)`} />
     </Stack>
   );
@@ -1327,7 +1665,13 @@ export function QpcrView() {
     </Stack>
   ) : null;
 
-  const body = canvasTab === "figure" ? figureBody
+  const experimentsBody = (
+    <QpcrExperiments experiments={experiments} runs={runs} activeId={activeExp?.id ?? null}
+      onOpen={openExperiment} onCreate={(e) => void createExperiment(e)} onUpdate={(e) => void updateExperiment(e)}
+      onDelete={(id) => void removeExperiment(id)} onEditRun={(r) => setEditRunId(r.id)} />
+  );
+  const body = canvasTab === "experiments" ? experimentsBody
+    : canvasTab === "figure" ? figureBody
     : noData ? <CanvasEmpty active={0} />
       : canvasTab === "overview" ? <QpcrOverview ds={ds} refGenes={refGenes} targetGenes={targetGenes} cpLimit={cpLimit} valueWord={vl} />
         : canvasTab === "cp" ? cpBody
@@ -1344,6 +1688,7 @@ export function QpcrView() {
         <Box sx={{ display: "flex", alignItems: "center", px: 2, borderBottom: 1, borderColor: "divider", flexShrink: 0, minHeight: 44 }}>
           <Tabs value={canvasTab} onChange={(_, v) => setCanvasTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
             sx={{ ...tabSx, minWidth: 0, flexShrink: 1, "& .MuiTabs-scrollButtons.Mui-disabled": { opacity: 0.3 } }}>
+            <Tab value="experiments" label="Experiments" icon={<WorkspacesOutlinedIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
             <Tab value="overview" label="Overview" disabled={noData} icon={<GridViewIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
             <Tab value="cp" label={`${vl} values`} disabled={noData} icon={<ScatterPlotIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
             <Tab value="qc" label="QC curves" disabled={!anyCurves} icon={<ShowChartIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
@@ -1364,6 +1709,11 @@ export function QpcrView() {
         </Box>
         <Box sx={{ p: 2, flexGrow: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>{body}</Box>
       </Workspace>
+
+      <QpcrRunEditor runId={editRunId} open={editRunId !== null && !!editRun}
+        usedBy={editRun ? experimentsOf(experiments, editRun.name).map((e) => e.name) : []}
+        onClose={() => setEditRunId(null)}
+        onSaved={(res) => { adoptChangedRun(res, editRun && includedAll.has(editRun.id) ? [editRun.name] : []); setEditRunId(res.run_id); }} />
 
       <Dialog open={omitOpen} onClose={() => setOmitOpen(false)} fullWidth maxWidth="lg">
         <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 2, pr: 1 }}>

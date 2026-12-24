@@ -293,9 +293,15 @@ def _r4(x, nd: int = 4):
 
 
 def _qs_analyse(curves: dict, layout: Dict[str, tuple], settings, omitted, vendor_ct: Optional[Dict[str, Optional[float]]],
-                ct_source: str, meta_base: dict, curves_by_well: Dict[str, dict]):
+                ct_source: str, meta_base: dict, curves_by_well: Dict[str, dict],
+                file_names: Optional[Dict[str, tuple]] = None):
     """Analyse a QuantStudio run and build what the library stores: (wells
-    DataFrame, QsPayload, summary {n_nd, n_flag, n_vendor_missing})."""
+    DataFrame, QsPayload, summary {n_nd, n_flag, n_vendor_missing}).
+
+    `layout` (well -> (gene, sample)) groups the wells for the analysis, with
+    hand edits applied (a well whose gene name was corrected gets that gene's
+    threshold and settings); `file_names` are the names the file gives, which
+    are what is stored (the edits stay separate)."""
     results, genes = qpcr_ct.analyse_run(curves, layout, settings, omitted=omitted)
     om = set(omitted or ())
     rows, qc = [], {}
@@ -309,7 +315,8 @@ def _qs_analyse(curves: dict, layout: Dict[str, tuple], settings, omitted, vendo
                 n_vendor_missing += 1
         else:
             cp = r.ct
-        rows.append({"Well": r.well, "Sample": r.sample, "Gene": r.gene, "Cp": np.nan if cp is None else float(cp)})
+        g0, s0 = (file_names or {}).get(r.well, (r.gene, r.sample))
+        rows.append({"Well": r.well, "Sample": s0, "Gene": g0, "Cp": np.nan if cp is None else float(cp)})
         qc[r.well] = {"ct_raw": r.ct_raw, "amp_status": r.amp_status, "bl_start": r.baseline[0], "bl_end": r.baseline[1],
                       "bl_slope": r.bl_slope, "bl_intercept": r.bl_intercept, "sigma": r.sigma,
                       "tm": [[round(t, 3), round(rel, 4)] for t, rel in zip(r.tm, r.tm_rel)],
@@ -351,7 +358,10 @@ def _qs_stored(run_id: int):
     wells = qpcr_library.load_wells(run_id)
     by_well = qpcr_library.load_curves(run_id)
     names = [w["well"] for w in wells if w["well"] in by_well]
-    layout = {w["well"]: (w["gene"], w["sample"]) for w in wells if w["well"] in by_well}
+    # Grouped as the analysis sees the wells (hand edits applied); the stored
+    # names stay the file's (see _qs_analyse's file_names).
+    layout = _with_edits({w["well"]: (w["gene"], w["sample"]) for w in wells if w["well"] in by_well},
+                         qpcr_library.read_edits(run_id))
     if not names:
         raise HTTPException(status_code=400, detail="This run has no stored curves — import the .eds file again.")
     curves = {"wells": names, "amp_reporter": _stack(names, by_well, "amp_reporter"),
@@ -363,6 +373,19 @@ def _qs_stored(run_id: int):
     qc = qpcr_library.load_qc(run_id)
     vendor_ct = {w: q.get("vendor_ct") for w, q in qc.items()} if meta.get("ct_source") == "vendor" else None
     return run, meta, wells, curves, layout, by_well, vendor_ct
+
+
+def _with_edits(layout: Dict[str, tuple], edits: Dict[str, dict]) -> Dict[str, tuple]:
+    """well -> (gene, sample) with hand-edited names applied."""
+    out = {}
+    for w, (g, smp) in layout.items():
+        e = edits.get(w)
+        out[w] = ((e["gene"] if e and e["gene"] is not None else g), (e["sample"] if e and e["sample"] is not None else smp))
+    return out
+
+
+def _file_names(wells: List[dict]) -> Dict[str, tuple]:
+    return {w["well"]: (w["gene"], w["sample"]) for w in wells if w["well"]}
 
 
 def _meta_base(meta: dict) -> dict:
@@ -440,8 +463,12 @@ def _import_eds(stem: str, data: bytes, platemap: Optional[bytes], existing: Opt
     meta_base = {"instrument": run.instrument, "file_kind": "eds-" + run.dialect, "value_label": "Ct",
                  "n_cycles": run.n_cycles, "plate_rows": run.rows, "plate_cols": run.cols, "has_melt": has_melt,
                  "file_settings": run.file_settings, "run_info": run.run_info}
-    wells_df, payload, summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct, ct_source, meta_base, by_well)
-    replaced, _new_id = qpcr_library.save_run_id(stem, "quantstudio", wells_df, qs=payload, omitted=omitted)
+    # The previous import's hand edits carry over (save_run_id), so analyse
+    # with them too: a corrected gene name groups its wells with that gene.
+    prev_edits = qpcr_library.read_edits(existing["id"]) if existing is not None else {}
+    wells_df, payload, summ = _qs_analyse(curves, _with_edits(layout, prev_edits), settings, omitted, vendor_ct, ct_source,
+                                          meta_base, by_well, file_names=dict(layout))
+    replaced, _new_id = qpcr_library.save_run_id(stem, "quantstudio", wells_df, qs=payload, omitted=omitted, notes=notes)
     if ct_source == "vendor":
         msg = (f"{stem}: Ct taken from the QuantStudio analysis saved in the file; the app's own calculation is "
                f"kept for checking. {summ['n_nd']} undetermined, {summ['n_flag']} wells flagged — see QC curves.")
@@ -498,7 +525,7 @@ def _store_pairs(paired: Dict[str, tuple], eds_only: Optional[Dict[str, tuple]] 
                     if omitted:
                         notes.append(f"{stem}: kept {len(omitted)} omitted well{'s' if len(omitted) != 1 else ''} "
                                      f"from the previous import.")
-                rep = qpcr_library.save_run(stem, "lightcycler", wells, omitted=omitted)
+                rep = qpcr_library.save_run(stem, "lightcycler", wells, omitted=omitted, notes=notes)
             (replaced if rep else added).append(stem)
         except Exception as e:  # noqa: BLE001
             errors.append(f"{stem}: {e}")
@@ -543,18 +570,26 @@ def library_manual(body: ManualRunRequest):
     old = (body.replaces or "").strip()
     prev = qpcr_library.find_run(old) if old and old != name else None
     omitted = set()
-    for src in (existing, prev if prev and prev["source"] == "manual" else None):
+    # A plate saved under a new name keeps ITS omitted wells, not those of a
+    # plate of that name it replaces.
+    for src in ((prev,) if prev and prev["source"] == "manual" else (existing,)):
         if src:
             omitted |= {w["well"] for w in qpcr_library.load_wells(src["id"]) if w["omitted"] and w["well"]}
     names = {str(w) for w in df["Well"] if w is not None and not (isinstance(w, float) and math.isnan(w))}
-    replaced = qpcr_library.save_run(name, "manual", df, omitted=omitted & names)
+    notes: List[str] = []
+    # A plate saved under a new name keeps ITS hand edits (not those of a
+    # plate of that name it replaces).
+    renaming = prev is not None and prev["source"] == "manual"
+    replaced, _new_id = qpcr_library.save_run_id(name, "manual", df, omitted=omitted & names, notes=notes,
+                                                 edits_from=prev["id"] if renaming else None)
     # Saved under a new name: that's a rename — drop the old copy so the plate
     # isn't in the library (and ticked) twice.
     renamed_from = None
     if prev and prev["source"] == "manual":
+        qpcr_library.rename_run_in_experiments(old, name)   # before the delete, which drops it from experiments
         qpcr_library.delete_run(prev["id"])
         renamed_from = old
-    return {"replaced": replaced, "renamed_from": renamed_from, **_library()}
+    return {"replaced": replaced, "renamed_from": renamed_from, "notes": notes, **_library()}
 
 
 class DeleteRunRequest(BaseModel):
@@ -565,6 +600,149 @@ class DeleteRunRequest(BaseModel):
 def library_delete(body: DeleteRunRequest):
     qpcr_library.delete_run(body.run_id)
     return _library()
+
+
+# ── Hand edits (names and values of single wells) ───────────────────────────
+
+class TableRequest(BaseModel):
+    run_id: int
+
+
+@router.post("/api/qpcr/library/table")
+def library_table(body: TableRequest):
+    """One run's wells for the editor: the values used (hand edits applied),
+    what the file said (`orig`) and which fields were edited."""
+    run = qpcr_library.get_run(body.run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
+    meta = qpcr_library.get_meta(body.run_id) if run["source"] == "quantstudio" else None
+    return {"run": {"id": run["id"], "name": run["name"], "source": run["source"],
+                    "instrument": qpcr_library.INSTRUMENT_LABEL.get(run["source"], "LightCycler"),
+                    "value_label": (meta or {}).get("value_label") or ("Ct" if run["source"] == "quantstudio" else "Cp")},
+            "rows": qpcr_library.load_table(body.run_id)}
+
+
+class EditRequest(BaseModel):
+    run_id: int
+    changes: List[dict] = []        # [{key, sample?, gene?, cp?}] — the values the wells should have
+
+
+@router.post("/api/qpcr/library/edit")
+def library_edit(body: EditRequest):
+    """Correct sample / gene names or values of single wells. The file's
+    values are kept (an edit can be reverted any time) and the run gets a NEW
+    id, so analyses that used it go stale. Every experiment with the run sees
+    the change."""
+    if not body.changes:
+        raise HTTPException(status_code=400, detail="Nothing to change.")
+    try:
+        new_id = qpcr_library.set_edits(body.run_id, body.changes)
+    except qpcr_library.RunChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except qpcr_library.EditError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if any("gene" in c for c in body.changes):
+        new_id = _qs_regroup(new_id)
+    return {"run_id": new_id, **_library()}
+
+
+def _qs_regroup(run_id: int) -> int:
+    """After gene names of a QuantStudio run (with curves) were edited or put
+    back: analyse it again from its curves with its own settings, so every
+    well gets the threshold, baseline and settings of the gene it now belongs
+    to. Other runs are returned unchanged. The run's NEW id."""
+    run = qpcr_library.get_run(run_id)
+    if run is None or run["source"] != "quantstudio" or qpcr_library.get_meta(run_id) is None:
+        return run_id
+    try:
+        run, meta, wells, curves, layout, by_well, vendor_ct = _qs_stored(run_id)
+    except HTTPException:
+        return run_id               # no usable curves: the edit stands, nothing to re-analyse
+    try:
+        settings = qpcr_ct.CtSettings.from_json(meta.get("settings"))
+    except ValueError:
+        settings = qpcr_ct.CtSettings()
+    omitted = {w["well"] for w in wells if w["omitted"]}
+    wells_df, payload, _summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct, meta.get("ct_source") or "computed",
+                                           _meta_base(meta), by_well, file_names=_file_names(wells))
+    try:
+        return qpcr_library.save_run_id(run["name"], "quantstudio", wells_df, qs=payload, omitted=omitted,
+                                        added_at=run["added_at"], expect_id=run["id"])[1]
+    except qpcr_library.RunChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+class RevertRequest(BaseModel):
+    run_id: int
+    keys: Optional[List[str]] = None   # wells to revert; None = every edit of the run
+
+
+@router.post("/api/qpcr/library/revert")
+def library_revert(body: RevertRequest):
+    """Put wells back to the values from the file (NEW run id)."""
+    try:
+        new_id = qpcr_library.revert_edits(body.run_id, body.keys)
+    except qpcr_library.RunChanged as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"run_id": _qs_regroup(new_id), **_library()}
+
+
+# ── Experiments (groups of runs, analysed one at a time) ────────────────────
+
+def _experiments() -> dict:
+    return {"experiments": qpcr_library.list_experiments()}
+
+
+@router.get("/api/qpcr/experiments")
+def experiments():
+    return _experiments()
+
+
+class ExperimentCreate(BaseModel):
+    name: str
+    x: float = 0.0
+    y: float = 0.0
+    runs: List[str] = []
+    prefs: Optional[dict] = None
+
+
+@router.post("/api/qpcr/experiments/create")
+def experiment_create(body: ExperimentCreate):
+    try:
+        eid = qpcr_library.create_experiment(body.name, body.x, body.y, body.runs, body.prefs)
+    except qpcr_library.EditError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"id": eid, **_experiments()}
+
+
+class ExperimentUpdate(BaseModel):
+    id: int
+    name: Optional[str] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
+    runs: Optional[List[str]] = None
+    prefs: Optional[dict] = None
+
+
+@router.post("/api/qpcr/experiments/update")
+def experiment_update(body: ExperimentUpdate):
+    try:
+        qpcr_library.update_experiment(body.id, body.name, body.x, body.y, body.runs, body.prefs)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="This experiment no longer exists — refresh.")
+    except qpcr_library.EditError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _experiments()
+
+
+class ExperimentDelete(BaseModel):
+    id: int
+
+
+@router.post("/api/qpcr/experiments/delete")
+def experiment_delete(body: ExperimentDelete):
+    qpcr_library.delete_experiment(body.id)
+    return _experiments()
 
 
 # ── QC: curves, analysis settings, omitted wells ────────────────────────────
@@ -611,7 +789,7 @@ def _qc_payload(run: dict, meta: Optional[dict], wells: List[dict], qc: Dict[str
             "baseline": [q["bl_start"], q["bl_end"]] if q and q.get("bl_start") is not None else None,
             "tm": q.get("tm") or [] if q else [],
             "flags": q.get("flags") or [] if q else [],
-            "omitted": bool(w["omitted"]), "highsd": w["key"] in hs})
+            "omitted": bool(w["omitted"]), "highsd": w["key"] in hs, "edited": bool(w.get("edited"))})
     if meta:
         rows, cols = meta.get("plate_rows"), meta.get("plate_cols")
         run_out = {"id": run["id"], "name": run["name"], "instrument": "QuantStudio",
@@ -641,7 +819,8 @@ def _qc(run_id: int) -> dict:
     if run is None:
         raise HTTPException(status_code=404, detail="This run is no longer in the library — refresh the list.")
     meta = qpcr_library.get_meta(run_id) if run["source"] == "quantstudio" else None
-    wells = qpcr_library.load_wells(run_id)
+    # Names, values and the high-SD flag as the analysis sees them (hand edits applied).
+    wells = qpcr_library.load_wells(run_id, edited=True)
     qc = qpcr_library.load_qc(run_id) if meta else {}
     return _qc_payload(run, meta, wells, qc)
 
@@ -670,7 +849,7 @@ def _curves(body: CurvesRequest) -> dict:
     if meta is None:
         return {"cycles": [], "amp": [], "thresholds": {}, "melt": []}
     kind = body.kind if body.kind in ("amp", "melt", "both") else "both"
-    wells = qpcr_library.load_wells(body.run_id)
+    wells = qpcr_library.load_wells(body.run_id, edited=True)   # genes as the QC view names them
     genes = set(body.genes) if body.genes else None
     want = {_norm_well(w) or str(w) for w in body.wells} if body.wells else None
     sel = [w for w in wells if w["well"] and (genes is None or w["gene"] in genes) and (want is None or w["well"] in want)]
@@ -731,11 +910,19 @@ def _reanalyse(body: ReanalyseRequest) -> dict:
                                                         f"after the last cycle ({n_cyc}).")
     omitted = {w["well"] for w in wells if w["omitted"]}
     wells_df, payload, _summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct, meta.get("ct_source") or "computed",
-                                           _meta_base(meta), by_well)
+                                           _meta_base(meta), by_well, file_names=_file_names(wells))
     if body.dry_run:
-        rows = [{"key": r.Well, "well": r.Well, "sample": r.Sample, "gene": r.Gene,
-                 "cp": None if pd.isna(r.Cp) else float(r.Cp), "omitted": r.Well in omitted}
-                for r in wells_df.itertuples(index=False)]
+        # Shown as the analysis would see it: edited names and values.
+        edits = qpcr_library.read_edits(run["id"])
+        rows = []
+        for r in wells_df.itertuples(index=False):
+            e = edits.get(r.Well)
+            g, smp = layout.get(r.Well, (r.Gene, r.Sample))
+            cp = None if pd.isna(r.Cp) else float(r.Cp)
+            if e and e["cp_set"]:
+                cp = e["cp"]
+            rows.append({"key": r.Well, "well": r.Well, "sample": smp, "gene": g, "cp": cp, "omitted": r.Well in omitted,
+                         "edited": bool(e)})
         return _qc_payload(run, payload.meta, rows, payload.qc)
     try:
         _rep, new_id = qpcr_library.save_run_id(run["name"], "quantstudio", wells_df, qs=payload, omitted=omitted,
@@ -775,7 +962,8 @@ def _omit(body: OmitRequest) -> dict:
         run, meta, wells, curves, layout, by_well, vendor_ct = _qs_stored(body.run_id)
         settings = qpcr_ct.CtSettings.from_json(meta.get("settings"))
         wells_df, payload, _summ = _qs_analyse(curves, layout, settings, omitted, vendor_ct,
-                                               meta.get("ct_source") or "computed", _meta_base(meta), by_well)
+                                               meta.get("ct_source") or "computed", _meta_base(meta), by_well,
+                                               file_names=_file_names(wells))
         qs = payload
     else:
         wells_df = pd.DataFrame([{"Well": w["well"], "Sample": w["sample"], "Gene": w["gene"],
@@ -1135,8 +1323,8 @@ class PlotRequest(BaseModel):
     error_type: str = "SD"                    # SD | SEM
     layout: str = "grouped"                   # grouped (one graph, genes on x, dodged by sample) | faceted (one panel per gene)
     plot_type: str = "bar"                    # bar | violin | box | dot
-    show_points: bool = False                 # overlay individual replicate points
-    point_size: float = 1.8
+    show_points: bool = True                  # overlay individual replicate points
+    point_size: float = 1.0
     bar_width: float = 0.7
     theme: str = "prism"                      # prism | classic | minimal
     significance_level: float = 0.05
@@ -1296,32 +1484,81 @@ def _lines(s: str) -> List[str]:
     return str(s).split("\n")
 
 
-def _bracket_levels(brackets: List[tuple], label_half: Optional[List[float]] = None) -> List[int]:
+def _bracket_levels(brackets: List[tuple], label_half: Optional[List[float]] = None,
+                    star_x: Optional[List[float]] = None) -> List[int]:
     """Stack level (1 = lowest) per bracket: within a gene, shorter brackets go
     lower and brackets that don't overlap share a level (Prism-like), instead
     of one level per comparison. brackets = [(gene, x1, x2, ...)];
     label_half = half the width of each bracket's star, in x units, so stars
-    on one level don't run into each other."""
+    on one level don't run into each other; star_x = where each star is drawn
+    (default: the bracket's middle).
+
+    With stars (label_half), a bracket also never sits directly above another
+    whose star is under one of its end ticks (the tick would cut through the
+    star, and with "All pairs" a staircase of such brackets made it unclear
+    which star belonged to which line): it goes a level higher instead."""
     levels = [0] * len(brackets)
     by_gene: Dict[str, List[int]] = {}
     for i, b in enumerate(brackets):
         by_gene.setdefault(b[0], []).append(i)
+
+    def ends(i):
+        return sorted((brackets[i][1], brackets[i][2]))
+
+    def star_span(i):
+        lo, hi = ends(i)
+        mid = star_x[i] if star_x else (lo + hi) / 2.0
+        hw = label_half[i] if label_half else 0.0
+        pad = 0.25 * hw
+        return mid - hw - pad, mid + hw + pad
+
+    def tick_on_star(upper, lower):
+        a, b = star_span(lower)
+        return any(a <= x <= b for x in ends(upper))
+
     for idx in by_gene.values():
-        used: List[List[tuple]] = []        # per level: occupied [lo, hi] spans
+        used: List[List[int]] = []          # per level: the brackets on it
         for i in sorted(idx, key=lambda i: (abs(brackets[i][2] - brackets[i][1]), min(brackets[i][1], brackets[i][2]))):
-            lo, hi = sorted((brackets[i][1], brackets[i][2]))
+            lo, hi = ends(i)
             if label_half:
-                mid = (lo + hi) / 2.0
+                mid = star_x[i] if star_x else (lo + hi) / 2.0
                 lo, hi = min(lo, mid - label_half[i]), max(hi, mid + label_half[i])
-            for lv, spans in enumerate(used):
+
+            def span(j):
+                a, b = ends(j)
+                if label_half:
+                    m = star_x[j] if star_x else (a + b) / 2.0
+                    a, b = min(a, m - label_half[j]), max(b, m + label_half[j])
+                return a, b
+
+            lv = -1
+            while True:     # always ends: a level two above the top is empty with nothing under it
+                lv += 1
+                here = used[lv] if lv < len(used) else []
                 # touching ends would merge two brackets into one line: keep a gap
-                if all(hi < a - 1e-6 or lo > b + 1e-6 for a, b in spans):
-                    spans.append((lo, hi))
-                    levels[i] = lv + 1
-                    break
-            else:
-                used.append([(lo, hi)])
-                levels[i] = len(used)
+                if not all(hi < span(j)[0] - 1e-6 or lo > span(j)[1] + 1e-6 for j in here):
+                    continue
+                if label_half:
+                    below = used[lv - 1] if 1 <= lv <= len(used) else []
+                    above = used[lv + 1] if lv + 1 < len(used) else []
+                    if any(tick_on_star(i, j) for j in below) or any(tick_on_star(j, i) for j in above):
+                        continue
+                while lv >= len(used):
+                    used.append([])
+                used[lv].append(i)
+                break
+        # A bracket that had to skip a level can leave an empty one: close it
+        # up wherever the levels that come together don't clash.
+        lv = 0
+        while lv < len(used):
+            if not used[lv] and (lv == 0 or lv + 1 >= len(used) or not label_half or not (
+                    any(tick_on_star(u, d) for u in used[lv + 1] for d in used[lv - 1]))):
+                del used[lv]
+                continue
+            lv += 1
+        for k, on in enumerate(used):
+            for i in on:
+                levels[i] = k + 1
     return levels
 
 
@@ -1396,18 +1633,20 @@ def _choose_grid(n: int, w: float, h: float, n_samples: int, strip: float, xaxis
     return best[1], best[2], best[3], best[4]
 
 
-# Significance brackets: a level is 0.85 star heights, plus a gap below the
+# Significance brackets: a level is _BRACKET_STEP star heights (a star sits
+# just above its own line with clear room under the next), plus a gap below the
 # lowest and the star above the highest; together at most _BRACKET_FMAX of a
 # panel's height (the data keep the rest). Stars shrink to _STAR_MIN of their
 # size (not below _STAR_MIN_PT) before brackets that still don't fit are left out.
 _BRACKET_FMAX = 0.72
+_BRACKET_STEP = 1.0
 _STAR_MIN = 0.5
 _STAR_MIN_PT = 6.0
 
 
 def _bracket_need(levels: int, star_px: float) -> float:
     """Height (px) that `levels` stacked brackets with their stars take."""
-    return (0.4 + 0.85 * max(0, levels - 1) + 0.75) * star_px
+    return (0.4 + _BRACKET_STEP * max(0, levels - 1) + 0.75) * star_px
 
 
 def _fit_strip(genes: List[str], pw: float, fs: float, px: _Px):
@@ -1896,9 +2135,28 @@ def plot(body: PlotRequest):
         n_panels = len([g for g in body.gene_order if g in set(pts["Gene"])])
         # How high the brackets stack (before star widths are known), so the
         # layout leaves panels tall enough for them.
+        # Stars are taken as about a third of a sample slot per 2 asterisks
+        # (their real width is known only once the panel size is).
         est = [(cg, sample_idx[s1], sample_idx[s2]) for (cg, s1, s2, _p, _st) in comps
                if cg in gene_idx and s1 in sample_idx and s2 in sample_idx]
-        fl = _facet_layout_fit(max(1, n_panels), labels, body, max(_bracket_levels(est), default=0))
+        est_half = [0.15 * (len(st) * 0.5 + 0.3) for (cg, s1, s2, _p, st) in comps
+                    if cg in gene_idx and s1 in sample_idx and s2 in sample_idx]
+        n_est = max(_bracket_levels(est, est_half), default=0)
+        fl = _facet_layout_fit(max(1, n_panels), labels, body, n_est)
+        # Now the panel width is known: the stars' real widths may stack higher
+        # than estimated; lay out again for that (once).
+        if est:
+            u_px = max(1.0, fl["panel_w"]) / (n_samples + 0.2)
+            hw_real = [0.5 * (len(st) * 0.5 + 0.3) * fl["fs"] * 1.15 * px.ppt / u_px for (cg, s1, s2, _p, st) in comps
+                       if cg in gene_idx and s1 in sample_idx and s2 in sample_idx]
+
+            def _clamped(b, hw):
+                mid = (b[1] + b[2]) / 2.0
+                lo, hi = 0.4 + hw, n_samples + 0.6 - hw
+                return min(max(mid, lo), hi) if lo <= hi else mid
+            n_real = max(_bracket_levels(est, hw_real, [_clamped(b, h) for b, h in zip(est, hw_real)]), default=0)
+            if n_real > n_est:
+                fl = _facet_layout_fit(max(1, n_panels), labels, body, n_real)
         fs = fl["fs"]
         leg = fl["legend"]
         legend_labels = leg["wrapped"]
@@ -2027,22 +2285,42 @@ def plot(body: PlotRequest):
             unit_px = max(1.0, fl["panel_w"]) / (n_samples + 0.2)
         else:
             unit_px = float(body.width) * (0.62 if gl["pos"] == "right" else 0.85) / max(1, len(body.gene_order))
-        half = [0.5 * (len(b[3]) * 0.5 + 0.3) * star_pt * px.ppt / unit_px for b in brackets]
-        levels = _bracket_levels(brackets, half)
+        # Star positions: centred on the bracket, but kept inside the panel
+        # (a wide star over a short first bracket ran over the y axis).
+        def _xm(b) -> float:
+            mid = (b[1] + b[2]) / 2.0
+            if not faceted:
+                return round(mid, 5)
+            hw = 0.5 * (len(b[3]) * 0.5 + 0.3) * star_pt * px.ppt / unit_px
+            lo, hi = 0.4 + hw, n_samples + 0.6 - hw
+            return round(min(max(mid, lo), hi) if lo <= hi else mid, 5)
+
+        def _stack():
+            half = [0.5 * (len(b[3]) * 0.5 + 0.3) * star_pt * px.ppt / unit_px for b in brackets]
+            return _bracket_levels(brackets, half, [_xm(b) for b in brackets])
         # Vertical geometry as fractions of the panel height, so a bracket
         # level is always a little taller than its star whatever the panel's
         # y range: R puts the top of the axis at D = top / (1 - space needed).
         # Too many levels for the panel height: smaller stars (down to
-        # _STAR_MIN) first; brackets that still don't fit are left out (and
-        # the figure says so) rather than squeezed until the stars overlap.
-        n_lv = max(levels)
+        # _STAR_MIN) first — narrower stars can also share levels, so the
+        # stack is worked out again — and brackets that still don't fit are
+        # left out (and the figure says so) rather than squeezed until the
+        # stars overlap.
+        levels = _stack()
         room = _BRACKET_FMAX * panel_h
-        need = _bracket_need(n_lv, star_pt * px.ppt)
-        if need > room:
-            floor_pt = min(star_pt, max(_STAR_MIN_PT, _STAR_MIN * star_pt))
-            star_pt = max(floor_pt, star_pt * room / need)
+        floor_pt = min(star_pt, max(_STAR_MIN_PT, _STAR_MIN * star_pt))
+        for _ in range(4):
+            need = _bracket_need(max(levels), star_pt * px.ppt)
+            if need <= room:
+                break
+            new_pt = max(floor_pt, star_pt * room / need)
+            if new_pt >= star_pt - 1e-6:
+                break
+            star_pt = new_pt
+            levels = _stack()
+        n_lv = max(levels)
         star_px = star_pt * px.ppt
-        cap = max(1, int((room - _bracket_need(1, star_px)) / (0.85 * star_px) + 1e-9) + 1)
+        cap = max(1, int((room - _bracket_need(1, star_px)) / (_BRACKET_STEP * star_px) + 1e-9) + 1)
         if n_lv > cap:
             keep = [lv <= cap for lv in levels]
             dropped = sorted({b[0] for b, k in zip(brackets, keep) if not k}, key=lambda g: gene_idx[g])
@@ -2055,16 +2333,7 @@ def plot(body: PlotRequest):
                          f"{'are' if n_drop != 1 else 'is'} not drawn ({', '.join(map(str, dropped))}).{more} "
                          "All results are in the Results tab.")
         frac = lambda v: max(0.0, v / max(20.0, panel_h))  # noqa: E731
-        gap_f, step_f, txt_f, tick_f = frac(0.4 * star_px), frac(0.85 * star_px), frac(0.75 * star_px), frac(0.2 * star_px)
-        # Star positions: centred on the bracket, but kept inside the panel
-        # (a wide star over a short first bracket ran over the y axis).
-        def _xm(b) -> float:
-            mid = (b[1] + b[2]) / 2.0
-            if not faceted:
-                return round(mid, 5)
-            hw = 0.5 * (len(b[3]) * 0.5 + 0.3) * star_pt * px.ppt / unit_px
-            lo, hi = 0.4 + hw, n_samples + 0.6 - hw
-            return round(min(max(mid, lo), hi) if lo <= hi else mid, 5)
+        gap_f, step_f, txt_f, tick_f = frac(0.4 * star_px), frac(_BRACKET_STEP * star_px), frac(0.75 * star_px), frac(0.2 * star_px)
         bxm = "c(" + ", ".join(str(_xm(b)) for b in brackets) + ")"
         bgi = "c(" + ", ".join(str(gene_idx[b[0]]) for b in brackets) + ")"
         bx1 = "c(" + ", ".join(str(b[1]) for b in brackets) + ")"
@@ -2100,11 +2369,14 @@ def plot(body: PlotRequest):
             '  bdf$D <- ifelse(bdf$top > 0, bdf$top / (1 - .fr), 1)\n'
             f'  {shared_d}bdf$y <- bdf$top + (.gap + (bdf$lv - 1) * .stp) * bdf$D\n'
             '  bdf$yt <- bdf$y - .tick * bdf$D\n'
-            '  bdf$vj <- ifelse(bdf$label == "ns", -0.25, 0.15)\n'
+            '  bdf$vj <- ifelse(bdf$label == "ns", -0.2, 0.3)\n'
             '  p <- p + ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x1, xend=x2, y=y, yend=y), inherit.aes=FALSE, linewidth=0.4) + '
             'ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x1, xend=x1, y=y, yend=yt), inherit.aes=FALSE, linewidth=0.4) + '
             'ggplot2::geom_segment(data=bdf, ggplot2::aes(x=x2, xend=x2, y=y, yend=yt), inherit.aes=FALSE, linewidth=0.4) + '
-            f'ggplot2::geom_text(data=bdf, ggplot2::aes(x=xm, y=y, label=label, vjust=vj), inherit.aes=FALSE, size={star_pt / 2.845:.2f})\n'
+            # "ns" is letters, not asterisks: smaller and resting on its line,
+            # so it doesn't reach the line above
+            f'ggplot2::geom_text(data=bdf[bdf$label != "ns", , drop=FALSE], ggplot2::aes(x=xm, y=y, label=label, vjust=vj), inherit.aes=FALSE, size={star_pt / 2.845:.2f}) + '
+            f'ggplot2::geom_text(data=bdf[bdf$label == "ns", , drop=FALSE], ggplot2::aes(x=xm, y=y, label=label, vjust=vj), inherit.aes=FALSE, size={0.72 * star_pt / 2.845:.2f})\n'
             f'  {blank}\n'
             '}\n'
         )
@@ -2156,7 +2428,7 @@ class CpPlotRequest(BaseModel):
     colors: Dict[str, str] = {}
     labels: Dict[str, str] = {}
     theme: str = "prism"
-    point_size: float = 1.8
+    point_size: float = 1.0
     font_size: int = 14
     title: Optional[str] = None               # None (or the old fixed default) -> "Raw <value_label> values"
     width: int = 1200

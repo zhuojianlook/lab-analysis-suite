@@ -70,7 +70,8 @@ function dedupe(list: readonly string[]): string[] {
 export const PREF_GENE_ORDER = "las.qpcr.geneOrder";
 const MAX_PANELS = 30;
 
-type Store = { panels: Record<string, string[]>; recent: string[] };
+export type OrderStore = { panels: Record<string, string[]>; recent: string[] };
+type Store = OrderStore;
 
 /** Key for a gene panel: the genes the ticked runs contain. */
 export function panelKey(genes: readonly string[]): string {

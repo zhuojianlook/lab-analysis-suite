@@ -299,6 +299,8 @@ export interface QpcrLibraryRun {
   n_flagged?: number;
   /** Wells the user omitted (excluded from analysis, still shown greyed). */
   n_omitted?: number;
+  /** Wells with a hand edit (name or value corrected; see getQpcrTable). */
+  n_edited?: number;
   settings_summary?: QpcrSettingsSummary | null;
   /** QuantStudio runs: "vendor" = Ct from the QuantStudio software's results saved
    *  in the file; "computed" = calculated by the app. null / absent otherwise. */
@@ -403,6 +405,8 @@ export interface QpcrQcWell {
   omitted: boolean;
   /** Replicate spread too large in this well's gene × sample group. */
   highsd: boolean;
+  /** A hand edit changed this well's name or value (shown as the analysis uses it). */
+  edited?: boolean;
 }
 
 export interface QpcrQcResponse {
@@ -470,7 +474,7 @@ export async function saveQpcrManualRun(
   name: string,
   records: { Well?: string; Sample: string; Gene: string; Cp: number }[],
   replaces?: string | null,
-): Promise<QpcrLibrary & { replaced?: boolean; renamed_from?: string | null; error?: string }> {
+): Promise<QpcrLibrary & { replaced?: boolean; renamed_from?: string | null; error?: string; notes?: string[] }> {
   return apiJson("/api/qpcr/library/manual", "POST", JSON.stringify({ name, records, replaces: replaces ?? null }));
 }
 
@@ -499,6 +503,60 @@ export async function reanalyseQpcrRun(runId: number, settings: CtSettings, dryR
 /** Omit (or include again) wells of any run; the run gets a new id. */
 export async function omitQpcrWells(runId: number, wells: string[], omitted: boolean): Promise<QpcrRunUpdateResult> {
   return apiJson<QpcrRunUpdateResult>("/api/qpcr/library/omit", "POST", JSON.stringify({ run_id: runId, wells, omitted }));
+}
+
+/** One well of a run as the editor shows it: the values used (hand edits
+ *  applied), what the file said, and which fields were edited. */
+export interface QpcrTableRow {
+  key: string; well: string | null; sample: string; gene: string; cp: number | null; omitted: boolean;
+  orig: { sample: string; gene: string; cp: number | null };
+  edited: ("sample" | "gene" | "cp")[];
+}
+export interface QpcrTable {
+  run: { id: number; name: string; source: string; instrument: string; value_label: string };
+  rows: QpcrTableRow[];
+}
+/** The values a well should have (a field left out keeps its value; cp null = undetermined). */
+export interface QpcrWellChange { key: string; sample?: string; gene?: string; cp?: number | null }
+
+export async function getQpcrTable(runId: number): Promise<QpcrTable> {
+  return apiJson<QpcrTable>("/api/qpcr/library/table", "POST", JSON.stringify({ run_id: runId }));
+}
+
+/** Correct names / values of single wells; the run gets a new id. */
+export async function editQpcrWells(runId: number, changes: QpcrWellChange[]): Promise<QpcrRunUpdateResult> {
+  return apiJson<QpcrRunUpdateResult>("/api/qpcr/library/edit", "POST", JSON.stringify({ run_id: runId, changes }));
+}
+
+/** Put wells (all when `keys` is null) back to the file's values; new run id. */
+export async function revertQpcrWells(runId: number, keys: string[] | null): Promise<QpcrRunUpdateResult> {
+  return apiJson<QpcrRunUpdateResult>("/api/qpcr/library/revert", "POST", JSON.stringify({ run_id: runId, keys }));
+}
+
+/** A group of runs analysed together. `runs` are run NAMES (a re-imported run
+ *  keeps its experiments); `prefs` = the UI's per-experiment choices. */
+export interface QpcrExperiment {
+  id: number; name: string; x: number; y: number; created_at: string; runs: string[];
+  prefs: Record<string, unknown>;
+}
+export interface QpcrExperiments { experiments: QpcrExperiment[] }
+
+export async function getQpcrExperiments(): Promise<QpcrExperiments> {
+  return apiJson<QpcrExperiments>("/api/qpcr/experiments");
+}
+
+export async function createQpcrExperiment(e: { name: string; x?: number; y?: number; runs?: string[]; prefs?: Record<string, unknown> }):
+  Promise<QpcrExperiments & { id: number }> {
+  return apiJson("/api/qpcr/experiments/create", "POST", JSON.stringify(e));
+}
+
+export async function updateQpcrExperiment(e: { id: number; name?: string; x?: number; y?: number; runs?: string[]; prefs?: Record<string, unknown> }):
+  Promise<QpcrExperiments> {
+  return apiJson<QpcrExperiments>("/api/qpcr/experiments/update", "POST", JSON.stringify(e));
+}
+
+export async function deleteQpcrExperiment(id: number): Promise<QpcrExperiments> {
+  return apiJson<QpcrExperiments>("/api/qpcr/experiments/delete", "POST", JSON.stringify({ id }));
 }
 
 export async function plotQpcrCp(body: Record<string, unknown>): Promise<RunRResponse> {

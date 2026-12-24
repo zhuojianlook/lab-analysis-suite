@@ -118,7 +118,7 @@ class ImportQuantStudio(LibraryTestCase):
         self.assertEqual(len(qc["wells"]), 18)
         w = next(w for w in qc["wells"] if w["well"] == "A1")
         self.assertEqual(set(w), {"well", "gene", "sample", "ct", "ct_raw", "amp_status", "baseline", "tm", "flags",
-                                  "omitted", "highsd"})
+                                  "omitted", "highsd", "edited"})
         self.assertEqual(w["amp_status"], 1)
         self.assertEqual(len(w["baseline"]), 2)
         self.assertAlmostEqual(w["tm"][0][0], 82.0, delta=0.2)
@@ -487,10 +487,10 @@ class Migration(LibraryTestCase):
         self.assertEqual((run["has_curves"], run["n_omitted"], run["n_flagged"], run["settings_summary"], run["ct_source"]),
                          (False, 0, 0, None, None))
         with self.db() as con:
-            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], qpcr_library.SCHEMA_VERSION)
             self.assertIn("omitted", {r[1] for r in con.execute("PRAGMA table_info(wells)")})
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"run_meta", "well_qc", "well_curves"} <= tables)
+            self.assertTrue({"run_meta", "well_qc", "well_curves", "well_edits", "experiments", "experiment_runs"} <= tables)
         # migrating twice is harmless
         with self.db() as con:
             qpcr_library._migrate(con)
