@@ -1,8 +1,8 @@
 {
-  "version": "0.2.33",
-  "notes": "Update to exp-0.2.33",
-  "pub_date": "2026-12-30T06:55:32Z",
+  "version": "0.2.34",
+  "notes": "Update to exp-0.2.34",
+  "pub_date": "2026-12-30T08:37:32Z",
   "platforms": {
-    "darwin-aarch64": { "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRT1ZzcGpyREx5WnRWaEtkaU1xZ0pvQ2tDK0x3SklZVktwYXFrd2FaQk5ncmJpa3ZYeStQZWlaNmlJZ1I0Nm9VLzBXZVNRdDlNVWNaLzd2Nkc0SEozM01UZ3p2Q09OeGdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjEzNjgwCWZpbGU6TGFiIEFuYWx5c2lzIFN1aXRlLmFwcC50YXIuZ3oKU3VSVEE0MlBmNGlobmdsU3VIbWdvUWRZTmh6NDYwRTRsWDJNa1VFTXRuclFzTmNPbFpUT3JtWGNOZHdEYzk3eHJwSzBEamRFWmN4Tm1OZ1N5MGNEQ1E9PQo=", "url": "https://github.com/zhuojianlook/lab-analysis-suite/releases/download/exp-0.2.33/Lab.Analysis.Suite.app.tar.gz" }
+    "darwin-aarch64": { "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRT1ZzcGpyREx5WnZwVlZOdEZwUzlwWGlzY01vMVV3UEUvUmhpWVpyYmNzMnhJRVRNeU5YUm5DL0dWVHV0V0lGU0ltMDQwM1BHemVneWpWT3VvR2hGZWxkYVBqUU02dXdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE5ODA3CWZpbGU6TGFiIEFuYWx5c2lzIFN1aXRlLmFwcC50YXIuZ3oKNTYyVUd5V2tVR0kzZ3Jqd3JpdmRNaUJ2UmE5QWlWWHZ2MFFMZmxzcWQ2SmhLUm1qb3RvQ1Vtc2prVHFmbTVFZ3BIOVB1K3F3SSs3bE1aV2cyamFUQXc9PQo=", "url": "https://github.com/zhuojianlook/lab-analysis-suite/releases/download/exp-0.2.34/Lab.Analysis.Suite.app.tar.gz" }
   }
 }
