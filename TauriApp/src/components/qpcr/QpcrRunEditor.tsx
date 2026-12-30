@@ -9,7 +9,7 @@ import {
   editQpcrWells, getQpcrTable, type QpcrRunUpdateResult, type QpcrTable, type QpcrTableRow,
 } from "../../api/client";
 import {
-  EDIT_FIELDS, countInvalid, countUnsaved, differsFromFile, draftChanges, fileText, isBlock, isInvalid, isUnsaved,
+  EDIT_FIELDS, sortRows, type RowOrder, countInvalid, countUnsaved, differsFromFile, draftChanges, fileText, isBlock, isInvalid, isUnsaved,
   shownText, withCell, withFileValues, withPasted, withReplaced, type Draft, type EditField,
 } from "./runEdits";
 
@@ -69,6 +69,7 @@ export function QpcrRunEditor({ runId, open, usedBy, onClose, onSaved }: {
   const [draft, setDraft] = useState<Draft>({});
   const [filter, setFilter] = useState("");
   const [onlyEdited, setOnlyEdited] = useState(false);
+  const [order, setOrder] = useState<RowOrder>("sample");
   /** The wells listed under "Edited": taken when the list is shown, so a row
    *  doesn't vanish while it is being typed in. */
   const [editedKeys, setEditedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -105,11 +106,12 @@ export function QpcrRunEditor({ runId, open, usedBy, onClose, onSaved }: {
   const vw = table?.run.value_label ?? "Ct";
   const q = filter.trim().toLowerCase();
   // Filtered on the saved values (not what is being typed), so a row stays put while it is edited.
-  const shown = useMemo(() => rows.filter((r) => {
+  // Sorted the same way: by sample, then gene, so a sample's replicates of a gene sit together.
+  const shown = useMemo(() => sortRows(rows, order).filter((r) => {
     if (onlyEdited && !editedKeys.has(r.key)) return false;
     if (!q) return true;
     return [r.well ?? r.key, r.sample, r.gene].some((t) => t.toLowerCase().includes(q));
-  }), [rows, q, onlyEdited, editedKeys]);
+  }), [rows, order, q, onlyEdited, editedKeys]);
   const showEdited = (on: boolean) => {
     if (on) setEditedKeys(new Set(rows.filter((r) => EDIT_FIELDS.some((f) => differsFromFile(draft, r, f))).map((r) => r.key)));
     setOnlyEdited(on);
@@ -203,7 +205,7 @@ export function QpcrRunEditor({ runId, open, usedBy, onClose, onSaved }: {
     e.preventDefault();
     const res = withPasted(draft, shown, Number(el.dataset.er), Number(el.dataset.ec), text);
     setDraft(res.draft);
-    setNote(`Pasted ${res.cells} cell${res.cells !== 1 ? "s" : ""} — check them, then save.`);
+    setNote(`Pasted ${res.cells} cell${res.cells !== 1 ? "s" : ""} into the rows as listed (${order === "well" ? "plate order" : "by sample, then gene"}) — check them, then save.`);
   };
 
   const colTitle: Record<EditField, string> = { sample: "Sample", gene: "Gene", cp: vw };
@@ -232,6 +234,12 @@ export function QpcrRunEditor({ runId, open, usedBy, onClose, onSaved }: {
               <ToggleButtonGroup size="small" exclusive value={onlyEdited ? "edited" : "all"} onChange={(_, v) => v && showEdited(v === "edited")}>
                 <ToggleButton value="all" sx={{ px: 1.25, textTransform: "none" }}>All {rows.length} wells</ToggleButton>
                 <ToggleButton value="edited" sx={{ px: 1.25, textTransform: "none" }} disabled={!nEdited && !onlyEdited}>Edited ({nEdited})</ToggleButton>
+              </ToggleButtonGroup>
+              <ToggleButtonGroup size="small" exclusive value={order} onChange={(_, v) => v && setOrder(v)} aria-label="Order of the wells">
+                <ToggleButton value="sample" sx={{ px: 1.25, textTransform: "none" }}
+                  title="By sample, then gene, then well: a sample's replicates of a gene sit together">Sample › gene</ToggleButton>
+                <ToggleButton value="well" sx={{ px: 1.25, textTransform: "none" }}
+                  title="In plate order, as the file lists the wells">Plate order</ToggleButton>
               </ToggleButtonGroup>
               <Box sx={{ flexGrow: 1 }} />
               <Tooltip title={editedShown.length ? "Show the file's values in every edited well listed (then save)" : ""}>
@@ -323,7 +331,7 @@ export function QpcrRunEditor({ runId, open, usedBy, onClose, onSaved }: {
             </Box>
             <Typography variant="caption" color="text.secondary">
               Enter / arrow keys move between cells; paste a block copied from a spreadsheet (Sample, Gene, {vw} columns) into a
-              cell to fill from there; Esc undoes a cell. Leave a {vw} cell empty for undetermined. Omitted wells stay omitted.
+              cell to fill the rows from there, in the order listed (use Plate order for a sheet laid out by well); Esc undoes a cell. Leave a {vw} cell empty for undetermined. Omitted wells stay omitted.
             </Typography>
           </>
         )}

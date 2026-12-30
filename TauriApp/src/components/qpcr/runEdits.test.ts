@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { QpcrTableRow } from "../../api/client";
 import {
   countInvalid, countUnsaved, differsFromFile, draftChanges, isBlock, isInvalid, isUnsaved, parseValue, shownText,
-  withCell, withFileValues, withPasted, withReplaced, type Draft,
+  sortRows, withCell, withFileValues, withPasted, withReplaced, type Draft,
 } from "./runEdits";
 
 const row = (key: string, sample: string, gene: string, cp: number | null,
@@ -78,5 +78,37 @@ describe("draft", () => {
     expect(isBlock("25\n")).toBe(false);
     expect(isBlock("25\n26")).toBe(true);
     expect(isBlock("a\tb")).toBe(true);
+  });
+});
+
+describe("row order", () => {
+  // A plate laid out gene by gene, as files often list it.
+  const rows = [
+    row("A1", "Dose10", "REF", 20), row("A2", "Dose2", "REF", 20), row("A3", "Ctrl", "REF", 20),
+    row("A4", "Dose10", "GENE", 25), row("A5", "Dose2", "GENE", 25), row("A6", "Ctrl", "GENE", 25),
+    row("B1", "Dose10", "REF", 20.2), row("B2", "Dose2", "REF", 20.1), row("B3", "Ctrl", "REF", 20.3),
+    row("A10", "Ctrl", "REF", 20.4), row("A12", "ctrl", "GENE", 25.1),
+  ];
+  const keys = (rs: QpcrTableRow[]) => rs.map((r) => r.key);
+
+  it("groups a sample's replicates of a gene together: sample, then gene, then well (natural order)", () => {
+    expect(keys(sortRows(rows, "sample"))).toEqual([
+      "A6", "A3", "A10", "B3",            // Ctrl: GENE, then REF; A10 after A3 (natural), B3 last
+      "A12",                              // "ctrl" is another sample to the analysis: its own group, right after
+      "A5", "A2", "B2",                   // Dose2 before Dose10
+      "A4", "A1", "B1",
+    ]);
+  });
+
+  it("plate order keeps the file's order, and neither order changes the rows given", () => {
+    const before = keys(rows);
+    expect(keys(sortRows(rows, "well"))).toEqual(before);
+    sortRows(rows, "sample");
+    expect(keys(rows)).toEqual(before);
+  });
+
+  it("sorts on the saved names, not on what is being typed", () => {
+    const rs = [row("A1", "Zeta", "REF", 20), row("A2", "Alpha", "REF", 20)];
+    expect(keys(sortRows(rs, "sample"))).toEqual(["A2", "A1"]);
   });
 });

@@ -41,6 +41,25 @@ export function QpcrExperiments({ experiments, runs, activeId, onOpen, onCreate,
   const [renaming, setRenaming] = useState<{ id: number; text: string } | null>(null);
   const [menu, setMenu] = useState<{ el: HTMLElement; id: number; confirm: boolean } | null>(null);
   const [addMenu, setAddMenu] = useState<{ el: HTMLElement; run: string } | null>(null);
+  /** "Rename" picked in the ⋮ menu: the name field opens once the menu has
+   *  fully closed, or the closing menu takes the keyboard focus back from it. */
+  const pendingRename = useRef<number | null>(null);
+  const renameInput = useRef<HTMLInputElement | null>(null);
+  const renamingId = renaming?.id ?? null;
+  // Put the cursor in the name field, all of it selected so typing replaces it.
+  useEffect(() => {
+    if (renamingId === null) return;
+    // preventScroll: the canvas stays where it is.
+    const focus = () => { const el = renameInput.current; if (el) { el.focus({ preventScroll: true }); el.select(); } };
+    focus();
+    // Once more next frame, in case something (a closing menu) took the focus back.
+    const raf = requestAnimationFrame(() => { if (document.activeElement !== renameInput.current) focus(); });
+    return () => cancelAnimationFrame(raf);
+  }, [renamingId]);
+  const startRename = (id: number) => {
+    const ex = experiments.find((x) => x.id === id);
+    if (ex) setRenaming({ id: ex.id, text: ex.name });
+  };
 
   const byName = new Map(runs.map((r) => [r.name, r]));
   const setD = (d: Drag | null) => { dragRef.current = d; setDrag(d); };
@@ -242,17 +261,17 @@ export function QpcrExperiments({ experiments, runs, activeId, onOpen, onCreate,
                   <Box onPointerDown={(e) => startBox(e, ex)}
                     sx={{ display: "flex", alignItems: "center", gap: 0.5, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider", cursor: "move", touchAction: "none" }}>
                     {renaming?.id === ex.id ? (
-                      <TextField size="small" autoFocus fullWidth value={renaming.text} variant="standard"
+                      <TextField size="small" fullWidth value={renaming.text} variant="standard" inputRef={renameInput}
                         onChange={(e) => setRenaming({ id: ex.id, text: e.target.value })}
                         onBlur={commitRename}
                         onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") setRenaming(null); }}
                         slotProps={{ htmlInput: { "aria-label": "Experiment name", maxLength: 120 } }} />
                     ) : (
                       <Typography variant="subtitle2" noWrap sx={{ flexGrow: 1 }} title={ex.name}
-                        onDoubleClick={() => setRenaming({ id: ex.id, text: ex.name })}>{ex.name}</Typography>
+                        onDoubleClick={() => startRename(ex.id)}>{ex.name}</Typography>
                     )}
                     {active && <Chip size="small" color="success" label="open" sx={{ height: 18, fontSize: 10 }} />}
-                    <IconButton size="small" aria-label={`More for ${ex.name}`} onClick={(e) => setMenu({ el: e.currentTarget, id: ex.id, confirm: false })}>
+                    <IconButton size="small" aria-label={`More for ${ex.name}`} onClick={(e) => { pendingRename.current = null; setMenu({ el: e.currentTarget, id: ex.id, confirm: false }); }}>
                       <MoreVertIcon sx={{ fontSize: 17 }} />
                     </IconButton>
                   </Box>
@@ -312,10 +331,11 @@ export function QpcrExperiments({ experiments, runs, activeId, onOpen, onCreate,
       )}
 
       {/* No focus back to the ⋮ button: it would take focus from the rename field at once. */}
-      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)} disableRestoreFocus>
+      <Menu anchorEl={menu?.el} open={!!menu} onClose={() => setMenu(null)} disableRestoreFocus
+        slotProps={{ transition: { onExited: () => { const id = pendingRename.current; pendingRename.current = null; if (id !== null) startRename(id); } } }}>
         {menu && !menu.confirm && [
           <MenuItem key="o" dense disabled={menu.id === activeId} onClick={() => { onOpen(menu.id); setMenu(null); }}>Open</MenuItem>,
-          <MenuItem key="r" dense onClick={() => { const ex = experiments.find((x) => x.id === menu.id); if (ex) setRenaming({ id: ex.id, text: ex.name }); setMenu(null); }}>Rename</MenuItem>,
+          <MenuItem key="r" dense onClick={() => { pendingRename.current = menu.id; setMenu(null); }}>Rename</MenuItem>,
           <MenuItem key="d" dense sx={{ color: "error.main" }} onClick={() => setMenu({ ...menu, confirm: true })}>Delete experiment…</MenuItem>,
         ]}
         {menu?.confirm && [

@@ -148,3 +148,29 @@ export function withPasted(draft: Draft, rows: readonly QpcrTableRow[], start: n
 export function isBlock(text: string): boolean {
   return /[\t\n]/.test(text.replace(/\r?\n$/, ""));
 }
+
+/** How the editor lists the wells. */
+export type RowOrder = "sample" | "well";
+
+const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+/** Natural order ("Dose2" before "Dose10"); case-only differences broken
+ *  case-sensitively so the order is stable. */
+function natCompare(a: string, b: string): number {
+  return natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** The wells in the editor's order: by sample, then gene, then plate position
+ *  ("sample"), or as stored on the plate ("well"). Sorted on the SAVED values,
+ *  so a row doesn't jump while its name is being typed; it moves on save. */
+export function sortRows(rows: readonly QpcrTableRow[], order: RowOrder): QpcrTableRow[] {
+  if (order === "well") return [...rows];
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) =>
+      natCompare(a.r.sample.trim(), b.r.sample.trim())
+      || natCompare(a.r.gene.trim(), b.r.gene.trim())
+      || natCompare(a.r.well ?? a.r.key, b.r.well ?? b.r.key)
+      || a.i - b.i)
+    .map((x) => x.r);
+}
