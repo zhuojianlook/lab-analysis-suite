@@ -60,6 +60,7 @@ import { useQpcrManualStore, type QpcrRecord } from "../../store/qpcrManualStore
 import { RecordTable } from "../shared/RecordTable";
 import { PlotResult } from "../shared/PlotResult";
 import { Workspace } from "../shared/Workspace";
+import { CanvasBoundary } from "../shared/CanvasBoundary";
 import { RailHeading, RailSection } from "../shared/RailSection";
 import { FileDropZone } from "../shared/FileDropZone";
 import { NumberField } from "../shared/NumberField";
@@ -370,6 +371,18 @@ export function QpcrView() {
   // ── ui ────────────────────────────────────────────────────────────────────
   const [open, setOpen] = useState<Record<Step, boolean>>({ data: true, analysis: false, figure: false });
   const [canvasTab, setCanvasTab] = useState<CanvasTab>("overview");
+  const canvasTopRef = useRef<HTMLDivElement>(null);
+  // Arrange: open the Experiments tab and, when the window is narrow enough that
+  // the canvas sits below the rail, scroll down to it so the click shows.
+  const showExperiments = () => {
+    setCanvasTab("experiments");
+    requestAnimationFrame(() => {
+      const el = canvasTopRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight - 160) el.scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+  };
   const [analyzing, setAnalyzing] = useState(false);
   const [plotting, setPlotting] = useState(false);
   const [cpPlotting, setCpPlotting] = useState(false);
@@ -1046,7 +1059,7 @@ export function QpcrView() {
           ))}
         </TextField>
         <Tooltip title="Group runs into experiments (Experiments tab)">
-          <Button size="small" startIcon={<WorkspacesOutlinedIcon />} onClick={() => setCanvasTab("experiments")} sx={{ flexShrink: 0 }}>
+          <Button size="small" startIcon={<WorkspacesOutlinedIcon />} onClick={showExperiments} sx={{ flexShrink: 0 }}>
             Arrange
           </Button>
         </Tooltip>
@@ -1685,7 +1698,7 @@ export function QpcrView() {
   return (
     <>
       <Workspace rail={<>{dataSection}{analysisSection}{figureSection}</>} railFooter={railFooter} onKeyDown={onKeyDown}>
-        <Box sx={{ display: "flex", alignItems: "center", px: 2, borderBottom: 1, borderColor: "divider", flexShrink: 0, minHeight: 44 }}>
+        <Box ref={canvasTopRef} sx={{ display: "flex", alignItems: "center", px: 2, borderBottom: 1, borderColor: "divider", flexShrink: 0, minHeight: 44 }}>
           <Tabs value={canvasTab} onChange={(_, v) => setCanvasTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
             sx={{ ...tabSx, minWidth: 0, flexShrink: 1, "& .MuiTabs-scrollButtons.Mui-disabled": { opacity: 0.3 } }}>
             <Tab value="experiments" label="Experiments" icon={<WorkspacesOutlinedIcon sx={tabIconSx} />} iconPosition="start" sx={tabSx} />
@@ -1707,7 +1720,9 @@ export function QpcrView() {
             </Typography>
           ) : null}
         </Box>
-        <Box sx={{ p: 2, flexGrow: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>{body}</Box>
+        <Box sx={{ p: 2, flexGrow: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
+          <CanvasBoundary resetKey={canvasTab} what={`qPCR ${canvasTab}`}>{body}</CanvasBoundary>
+        </Box>
       </Workspace>
 
       <QpcrRunEditor runId={editRunId} open={editRunId !== null && !!editRun}

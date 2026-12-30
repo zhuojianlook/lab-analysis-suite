@@ -145,7 +145,9 @@ export function QpcrExperiments({ experiments, runs, activeId, onOpen, onCreate,
   );
 
   return (
-    <Box sx={{ display: "flex", gap: 2, flexGrow: 1, minHeight: 0, userSelect: dragging ? "none" : undefined }}>
+    // Narrow windows stack the rail above the canvas, so nothing gives this a
+    // height there: keep a usable minimum instead of collapsing to nothing.
+    <Box sx={{ display: "flex", gap: 2, flexGrow: 1, minHeight: { xs: 520, md: 0 }, userSelect: dragging ? "none" : undefined }}>
       {/* library runs */}
       <Box sx={{ width: 270, flexShrink: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
         <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10.5, letterSpacing: 0.8 }}>
